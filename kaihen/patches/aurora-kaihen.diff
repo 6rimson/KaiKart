@@ -1,7 +1,7 @@
-diff --git aurora-orig/cmake/AuroraDawnProvider.cmake aurora/cmake/AuroraDawnProvider.cmake
+diff --git a/cmake/AuroraDawnProvider.cmake b/cmake/AuroraDawnProvider.cmake
 index 3a57584..139ee84 100644
---- aurora-orig/cmake/AuroraDawnProvider.cmake
-+++ aurora/cmake/AuroraDawnProvider.cmake
+--- a/cmake/AuroraDawnProvider.cmake
++++ b/cmake/AuroraDawnProvider.cmake
 @@ -133,7 +133,7 @@ if (_aurora_dawn_provider STREQUAL "vendor")
      set(DAWN_SUPPORTS_GLFW_FOR_WINDOWING OFF CACHE INTERNAL "Disable Dawn GLFW windowing")
      set(DAWN_FETCH_DEPENDENCIES ON CACHE INTERNAL
@@ -11,10 +11,10 @@ index 3a57584..139ee84 100644
        set(DAWN_USE_WAYLAND ON CACHE INTERNAL "Enable support for Wayland surface")
      endif ()
      set(TINT_BUILD_TESTS OFF CACHE INTERNAL "Build tests")
-diff --git aurora-orig/cmake/AuroraNodProvider.cmake aurora/cmake/AuroraNodProvider.cmake
+diff --git a/cmake/AuroraNodProvider.cmake b/cmake/AuroraNodProvider.cmake
 index 3bcbbdf..7f14398 100644
---- aurora-orig/cmake/AuroraNodProvider.cmake
-+++ aurora/cmake/AuroraNodProvider.cmake
+--- a/cmake/AuroraNodProvider.cmake
++++ b/cmake/AuroraNodProvider.cmake
 @@ -38,7 +38,16 @@ if (_aurora_nod_provider STREQUAL "auto")
    message(STATUS "aurora: nod auto-resolved provider: ${_aurora_nod_provider}")
  endif ()
@@ -33,10 +33,10 @@ index 3bcbbdf..7f14398 100644
    # ── Vendor: FetchContent + Corrosion build from source ──
    if (NOT TARGET nod::nod)
      message(STATUS "aurora: Building nod (provider=vendor, linkage=${AURORA_NOD_LINKAGE})")
-diff --git aurora-orig/cmake/aurora_thp.cmake aurora/cmake/aurora_thp.cmake
+diff --git a/cmake/aurora_thp.cmake b/cmake/aurora_thp.cmake
 index 9abdecc..3860016 100644
---- aurora-orig/cmake/aurora_thp.cmake
-+++ aurora/cmake/aurora_thp.cmake
+--- a/cmake/aurora_thp.cmake
++++ b/cmake/aurora_thp.cmake
 @@ -1 +1,7 @@
  add_subdirectory(lib/dolphin/thp)
 +
@@ -45,40 +45,37 @@ index 9abdecc..3860016 100644
 +if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 +  target_compile_options(aurora_thp PRIVATE -O3 -ffp-contract=off)
 +endif ()
-diff --git aurora-orig/include/aurora/gfx.h aurora/include/aurora/gfx.h
-index 8422b2a..434b3a7 100644
---- aurora-orig/include/aurora/gfx.h
-+++ aurora/include/aurora/gfx.h
-@@ -47,6 +47,9 @@ typedef struct {
- const AuroraStats* aurora_get_stats();
- float aurora_get_fps();
- void aurora_get_present_timing(AuroraPresentTiming* timing);
+diff --git a/include/aurora/gfx.h b/include/aurora/gfx.h
+index e9cc12f..4423e48 100644
+--- a/include/aurora/gfx.h
++++ b/include/aurora/gfx.h
+@@ -86,6 +86,9 @@ bool aurora_get_display_vblank(uint64_t* vblankNanos, uint64_t* periodNanos);
+ // With vsync and frame interpolation, time each present against the display's vblanks instead of
+ // the retrace grid (Windows only; elsewhere this has no effect). Off by default.
+ void aurora_set_vblank_paced_presents(bool enabled);
 +// While true (a race), new shaders and pipeline records stay in memory instead of being written to
 +// storage, which can make the game's own file reads wait; they are written once it is false again.
 +void aurora_set_cache_writes_deferred(bool deferred);
  
  // Interpolation health: the per-frame fields describe the last frame, the counters accumulate
  // since it was configured.
-diff --git aurora-orig/include/dolphin/gx/GXGeometry.h aurora/include/dolphin/gx/GXGeometry.h
-index 6f90958..7bf477a 100644
---- aurora-orig/include/dolphin/gx/GXGeometry.h
-+++ aurora/include/dolphin/gx/GXGeometry.h
-@@ -35,9 +35,11 @@ void GXEnableTexOffsets(GXTexCoordID coord, GXBool line_enable, GXBool point_ena
+diff --git a/include/dolphin/gx/GXGeometry.h b/include/dolphin/gx/GXGeometry.h
+index cea1124..7bf477a 100644
+--- a/include/dolphin/gx/GXGeometry.h
++++ b/include/dolphin/gx/GXGeometry.h
+@@ -35,7 +35,7 @@ void GXEnableTexOffsets(GXTexCoordID coord, GXBool line_enable, GXBool point_ena
  #ifdef TARGET_PC
  void GXSetArray(GXAttr attr, const void* data, u32 size, u8 stride, bool le);
  #ifdef __cplusplus
+-extern "C++" {
 +extern "C++" {  // GCC: a C-linkage function can't be overloaded, even by a static inline one
  static inline void GXSetArray(GXAttr attr, const void* data, u32 size, u8 stride) {
    GXSetArray(attr, data, size, stride, false);
  }
-+}
- #endif
- #define GXSETARRAY(attr, data, size, stride, le) GXSetArray((attr), (data), (size), (stride), (le))
- #else
-diff --git aurora-orig/include/dolphin/thp.h aurora/include/dolphin/thp.h
+diff --git a/include/dolphin/thp.h b/include/dolphin/thp.h
 index 1041b4c..1910780 100644
---- aurora-orig/include/dolphin/thp.h
-+++ aurora/include/dolphin/thp.h
+--- a/include/dolphin/thp.h
++++ b/include/dolphin/thp.h
 @@ -9,6 +9,9 @@ extern "C" {
  
  BOOL THPInit(void);
@@ -89,11 +86,11 @@ index 1041b4c..1910780 100644
  u32 THPAudioDecode(s16* audioBuffer, const u8* audioFrame, s32 flag);
  
  #ifdef __cplusplus
-diff --git aurora-orig/lib/aurora.cpp aurora/lib/aurora.cpp
-index d08aa8d..c3bfe2f 100644
---- aurora-orig/lib/aurora.cpp
-+++ aurora/lib/aurora.cpp
-@@ -526,10 +526,18 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+index 14aee7e..e941ce3 100644
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -541,10 +541,18 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
  #endif
  
    const auto schedule = gfx::presentation::present_schedule();
@@ -113,8 +110,8 @@ index d08aa8d..c3bfe2f 100644
                    displayCopy = std::move(displayCopy), schedule,
                    imguiDrawData = std::move(imguiDrawData)](
                       wgpu::CommandEncoder& encoder, std::vector<gfx::AfterSubmitCallback> afterSubmitCallbacks,
-@@ -561,7 +569,14 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
-           surfaceWaitNanos = gfx::presentation::now_nanos() - acquireStart;
+@@ -591,7 +599,14 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+           acquireStartNanos = acquireStart;
            surfaceStatus = surfaceTexture.status;
  
 +#if defined(MKW_KAIHEN)
@@ -128,7 +125,7 @@ index d08aa8d..c3bfe2f 100644
              currentTexture = std::move(surfaceTexture.texture);
              currentView = currentTexture.CreateView();
            }
-@@ -655,12 +670,26 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+@@ -685,12 +700,26 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
        if (finalPresent) {
          webgpu::gpu_prof::frame_end(encoder);
        }
@@ -155,7 +152,7 @@ index d08aa8d..c3bfe2f 100644
  
        if (g_metalfxPendingOutput) {
          if (!g_metalfxPendingOutput->end_output()) metalfx_failed(g_metalfxPendingOutput->error());
-@@ -802,6 +831,18 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
+@@ -907,6 +936,18 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
  
  void aurora_shutdown() { aurora::shutdown(); }
  
@@ -174,10 +171,10 @@ index d08aa8d..c3bfe2f 100644
  const AuroraEvent* aurora_update() { return aurora::update(); }
  
  bool aurora_begin_frame() { return aurora::begin_frame(); }
-diff --git aurora-orig/lib/dawn/BackendBinding.cpp aurora/lib/dawn/BackendBinding.cpp
+diff --git a/lib/dawn/BackendBinding.cpp b/lib/dawn/BackendBinding.cpp
 index 447ead8..3af6f49 100644
---- aurora-orig/lib/dawn/BackendBinding.cpp
-+++ aurora/lib/dawn/BackendBinding.cpp
+--- a/lib/dawn/BackendBinding.cpp
++++ b/lib/dawn/BackendBinding.cpp
 @@ -8,6 +8,10 @@
  #include <SDL3/SDL_video.h>
  #endif
@@ -203,10 +200,10 @@ index 447ead8..3af6f49 100644
  #else
    const auto props = SDL_GetWindowProperties(window);
  #if defined(SDL_PLATFORM_ANDROID)
-diff --git aurora-orig/lib/dolphin/gx/GXFrameBuffer.cpp aurora/lib/dolphin/gx/GXFrameBuffer.cpp
-index fcbefaf..890f5c0 100644
---- aurora-orig/lib/dolphin/gx/GXFrameBuffer.cpp
-+++ aurora/lib/dolphin/gx/GXFrameBuffer.cpp
+diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
+index 1bb301a..d4614c0 100644
+--- a/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/lib/dolphin/gx/GXFrameBuffer.cpp
 @@ -13,6 +13,7 @@
  #include <algorithm>
  #include <cmath>
@@ -236,11 +233,11 @@ index fcbefaf..890f5c0 100644
    const auto copy = texture::resolve_copy_texture({
        .dest = dest,
        .width = dstWidth,
-diff --git aurora-orig/lib/dolphin/pad/pad.cpp aurora/lib/dolphin/pad/pad.cpp
-index 2e9e3a9..11cac02 100644
---- aurora-orig/lib/dolphin/pad/pad.cpp
-+++ aurora/lib/dolphin/pad/pad.cpp
-@@ -140,11 +140,27 @@ std::array<PADButtonMapping, PAD_BUTTON_COUNT> g_defaultButtonsNSOGamecube{{
+diff --git a/lib/dolphin/pad/pad.cpp b/lib/dolphin/pad/pad.cpp
+index cb745c6..ac40737 100644
+--- a/lib/dolphin/pad/pad.cpp
++++ b/lib/dolphin/pad/pad.cpp
+@@ -147,11 +147,27 @@ std::array<PADButtonMapping, PAD_BUTTON_COUNT> g_defaultButtonsNSOGamecube{{
  }};
  
  std::array<PADButtonMapping, PAD_BUTTON_COUNT> g_defaultButtonsProCon{{
@@ -268,10 +265,10 @@ index 2e9e3a9..11cac02 100644
      {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, PAD_TRIGGER_Z},
      {PAD_NATIVE_BUTTON_INVALID, PAD_TRIGGER_L},
      {PAD_NATIVE_BUTTON_INVALID, PAD_TRIGGER_R},
-diff --git aurora-orig/lib/dolphin/thp/THPDec.cpp aurora/lib/dolphin/thp/THPDec.cpp
+diff --git a/lib/dolphin/thp/THPDec.cpp b/lib/dolphin/thp/THPDec.cpp
 index 0a94e1c..4ab26ac 100644
---- aurora-orig/lib/dolphin/thp/THPDec.cpp
-+++ aurora/lib/dolphin/thp/THPDec.cpp
+--- a/lib/dolphin/thp/THPDec.cpp
++++ b/lib/dolphin/thp/THPDec.cpp
 @@ -608,6 +608,23 @@ s32 aurora_thp_decode_video(const void* file, size_t size, void* tileY, void* ti
    return 0;
  }
@@ -296,10 +293,10 @@ index 0a94e1c..4ab26ac 100644
  s32 THPVideoDecode(const void* file, void* tileY, void* tileU, void* tileV, void*) {
    return aurora_thp_decode_video(file, std::numeric_limits<size_t>::max(), tileY, tileU, tileV, 0, 0);
  }
-diff --git aurora-orig/lib/gfx/encoding.cpp aurora/lib/gfx/encoding.cpp
-index bc295e2..ec490fc 100644
---- aurora-orig/lib/gfx/encoding.cpp
-+++ aurora/lib/gfx/encoding.cpp
+diff --git a/lib/gfx/encoding.cpp b/lib/gfx/encoding.cpp
+index 20531e4..a3e6031 100644
+--- a/lib/gfx/encoding.cpp
++++ b/lib/gfx/encoding.cpp
 @@ -1,5 +1,18 @@
  #include "encoding.hpp"
  
@@ -319,7 +316,7 @@ index bc295e2..ec490fc 100644
  #include "frame.hpp"
  #include "depth_peek.hpp"
  
-@@ -351,6 +364,107 @@ constexpr uint64_t TextureUploadStagingOffset = StorageStagingOffset + StorageBu
+@@ -362,6 +375,107 @@ constexpr uint64_t TextureUploadStagingOffset = StorageStagingOffset + StorageBu
  
  constexpr uint32_t align_down_copy_offset(uint32_t value) noexcept { return value & ~3u; }
  
@@ -427,7 +424,7 @@ index bc295e2..ec490fc 100644
  void copy_staging_buffer_range(wgpu::CommandEncoder& cmd, const FramePacket& frame, uint32_t& copied,
                                 uint32_t highWater, uint64_t stagingOffset, const wgpu::Buffer& dst) {
    if (highWater <= copied) {
-@@ -402,6 +516,9 @@ void copy_staging_to_high_water(wgpu::CommandEncoder& cmd, FramePacket& frame, c
+@@ -416,6 +530,9 @@ void copy_staging_to_high_water(wgpu::CommandEncoder& cmd, FramePacket& frame, c
            .buffer = item.buffer ? item.buffer : staging_buffer(frame.stagingBuffer),
        };
        cmd.CopyBufferToTexture(&buf, &item.tex, &item.size);
@@ -436,8 +433,8 @@ index bc295e2..ec490fc 100644
 +#endif
      }
      frame.copied.textureUpload = highWater.textureUpload;
-     frame.copied.textureUploadCount = op.textureUploads.size();
-@@ -409,6 +526,45 @@ void copy_staging_to_high_water(wgpu::CommandEncoder& cmd, FramePacket& frame, c
+     frame.copied.textureUploadCount = op.highWater.textureUploadCount;
+@@ -423,6 +540,45 @@ void copy_staging_to_high_water(wgpu::CommandEncoder& cmd, FramePacket& frame, c
  }
  } // namespace
  
@@ -483,10 +480,10 @@ index bc295e2..ec490fc 100644
  namespace detail {
  // Copies everything the frame staged into the device buffers, independent of what the
  // incrementally encoded native frame has copied so far.
-diff --git aurora-orig/lib/gfx/encoding.hpp aurora/lib/gfx/encoding.hpp
+diff --git a/lib/gfx/encoding.hpp b/lib/gfx/encoding.hpp
 index fd2830f..d307fd8 100644
---- aurora-orig/lib/gfx/encoding.hpp
-+++ aurora/lib/gfx/encoding.hpp
+--- a/lib/gfx/encoding.hpp
++++ b/lib/gfx/encoding.hpp
 @@ -3,6 +3,10 @@
  #include "frame_packet.hpp"
  
@@ -498,10 +495,10 @@ index fd2830f..d307fd8 100644
  
  bool bind_pipeline(PipelineRef ref, const wgpu::RenderPassEncoder& pass);
  void bind_pipeline(const wgpu::RenderPipeline& pipeline, const wgpu::RenderPassEncoder& pass);
-diff --git aurora-orig/lib/gfx/frame.cpp aurora/lib/gfx/frame.cpp
+diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
 index 0014f08..ec89318 100644
---- aurora-orig/lib/gfx/frame.cpp
-+++ aurora/lib/gfx/frame.cpp
+--- a/lib/gfx/frame.cpp
++++ b/lib/gfx/frame.cpp
 @@ -1,3 +1,4 @@
 +#include <cstdlib>
  #include <condition_variable>
@@ -607,10 +604,10 @@ index 0014f08..ec89318 100644
      packet = {};
  
      g_frameSlots.release(frameSlot);
-diff --git aurora-orig/lib/gfx/pipeline_cache.cpp aurora/lib/gfx/pipeline_cache.cpp
+diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
 index e349eed..b030aea 100644
---- aurora-orig/lib/gfx/pipeline_cache.cpp
-+++ aurora/lib/gfx/pipeline_cache.cpp
+--- a/lib/gfx/pipeline_cache.cpp
++++ b/lib/gfx/pipeline_cache.cpp
 @@ -28,6 +28,16 @@
  #include <type_traits>
  #include <vector>
@@ -878,10 +875,10 @@ index e349eed..b030aea 100644
 +  }
 +  gfx::g_pipelineCacheWriterCv.notify_one();
 +}
-diff --git aurora-orig/lib/gfx/recording.cpp aurora/lib/gfx/recording.cpp
-index 6981e05..871b81a 100644
---- aurora-orig/lib/gfx/recording.cpp
-+++ aurora/lib/gfx/recording.cpp
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index eaa6c8a..07d1329 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
 @@ -21,6 +21,7 @@
  #endif
  #include "../window.hpp"
@@ -890,7 +887,7 @@ index 6981e05..871b81a 100644
  #include <array>
  #include <cstring>
  #include <new>
-@@ -693,6 +694,15 @@ void queue_texture_upload(TextureUpload upload) {
+@@ -725,6 +726,15 @@ void queue_texture_upload(TextureUpload upload) {
  
  void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32_t rowsPerImage,
                                 wgpu::TexelCopyTextureInfo tex, wgpu::Extent3D size) {
@@ -906,10 +903,10 @@ index 6981e05..871b81a 100644
    const auto copyBytesPerRow = AURORA_ALIGN(bytesPerRow, 256);
    auto& frame = current_frame_packet();
    if (frame.textureUpload.size() + copyBytesPerRow * rowsPerImage <= TextureUploadSize) {
-diff --git aurora-orig/lib/gfx/render_worker.cpp aurora/lib/gfx/render_worker.cpp
+diff --git a/lib/gfx/render_worker.cpp b/lib/gfx/render_worker.cpp
 index 0cdb411..cda078b 100644
---- aurora-orig/lib/gfx/render_worker.cpp
-+++ aurora/lib/gfx/render_worker.cpp
+--- a/lib/gfx/render_worker.cpp
++++ b/lib/gfx/render_worker.cpp
 @@ -8,6 +8,10 @@
  
  #include <tracy/Tracy.hpp>
@@ -933,10 +930,10 @@ index 0cdb411..cda078b 100644
    g_thread = thread::Thread{{
                                  .name = "Aurora render worker",
                                  .affinity = thread::Affinity::SharedCache,
-diff --git aurora-orig/lib/gfx/texture.cpp aurora/lib/gfx/texture.cpp
-index 029a3d0..593c514 100644
---- aurora-orig/lib/gfx/texture.cpp
-+++ aurora/lib/gfx/texture.cpp
+diff --git a/lib/gfx/texture.cpp b/lib/gfx/texture.cpp
+index b211944..3a3548b 100644
+--- a/lib/gfx/texture.cpp
++++ b/lib/gfx/texture.cpp
 @@ -6,6 +6,7 @@
  #include "aurora/aurora.h"
  #include "texture.hpp"
@@ -963,10 +960,10 @@ index 029a3d0..593c514 100644
  #include <fmt/format.h>
  #include <tracy/Tracy.hpp>
  #include <webgpu/webgpu_cpp.h>
-@@ -97,6 +109,196 @@ u16 wgpu_aniso(GXAnisotropy aniso) {
+@@ -127,6 +139,195 @@ static bool upload_i8_direct(const TextureRef& ref, ArrayRef<uint8_t> data) noex
+   queue_texture_upload(TextureUpload{layout, wgpu::TexelCopyTextureInfo{.texture = ref.texture}, ref.size});
+   return true;
  }
- } // namespace
- 
 +#if defined(HBX_SWITCH2)
 +namespace {
 +struct HbxCheck {
@@ -1156,11 +1153,10 @@ index 029a3d0..593c514 100644
 +  buffer.Unmap();
 +}
 +#endif
-+
+ 
  TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mips, u32 format, ArrayRef<uint8_t> data,
                                      bool tlut, const char* label) noexcept {
-   ZoneScoped;
-@@ -147,6 +349,11 @@ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mi
+@@ -182,6 +383,11 @@ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mi
        };
        g_queue.WriteTexture(&dstView, data.data() + offset, dataSize, &dataLayout, &physicalSize);
      }
@@ -1172,7 +1168,7 @@ index 029a3d0..593c514 100644
      offset += dataSize;
    }
    if (data.size() != UINT32_MAX && offset < data.size()) {
-@@ -166,7 +373,11 @@ TextureHandle new_dynamic_texture_2d(uint32_t width, uint32_t height, uint32_t m
+@@ -201,7 +407,11 @@ TextureHandle new_dynamic_texture_2d(uint32_t width, uint32_t height, uint32_t m
    };
    const wgpu::TextureDescriptor textureDescriptor{
        .label = label,
@@ -1184,7 +1180,7 @@ index 029a3d0..593c514 100644
        .dimension = wgpu::TextureDimension::e2D,
        .size = size,
        .format = wgpuFormat,
-@@ -174,6 +385,9 @@ TextureHandle new_dynamic_texture_2d(uint32_t width, uint32_t height, uint32_t m
+@@ -209,6 +419,9 @@ TextureHandle new_dynamic_texture_2d(uint32_t width, uint32_t height, uint32_t m
        .sampleCount = 1,
    };
    auto texture = g_device.CreateTexture(&textureDescriptor);
@@ -1194,7 +1190,7 @@ index 029a3d0..593c514 100644
    const auto viewLabel = fmt::format("{} view", label);
    wgpu::TextureViewDescriptor textureViewDescriptor{
        .label = viewLabel.c_str(),
-@@ -201,7 +415,12 @@ TextureHandle new_render_texture(uint32_t width, uint32_t height, u32 gxFormat,
+@@ -236,7 +449,12 @@ TextureHandle new_render_texture(uint32_t width, uint32_t height, u32 gxFormat,
    };
    const wgpu::TextureDescriptor textureDescriptor{
        .label = label,
@@ -1207,10 +1203,10 @@ index 029a3d0..593c514 100644
        .dimension = wgpu::TextureDimension::e2D,
        .size = size,
        .format = wgpuFormat,
-diff --git aurora-orig/lib/gfx/texture.hpp aurora/lib/gfx/texture.hpp
-index 6343702..5de88af 100644
---- aurora-orig/lib/gfx/texture.hpp
-+++ aurora/lib/gfx/texture.hpp
+diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
+index bdb0a49..de75381 100644
+--- a/lib/gfx/texture.hpp
++++ b/lib/gfx/texture.hpp
 @@ -1,4 +1,6 @@
  #pragma once
 +
@@ -1218,7 +1214,7 @@ index 6343702..5de88af 100644
  #include <bit>
  #include <dolphin/gx.h>
  
-@@ -56,6 +58,17 @@ struct TextureRef {
+@@ -64,6 +66,17 @@ struct TextureRef {
    , gxFormat(gxFormat) {}
  };
  
@@ -1236,12 +1232,12 @@ index 6343702..5de88af 100644
  TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mips, u32 gxFormat,
                                      ArrayRef<uint8_t> data, bool tlut, const char* label) noexcept;
  TextureHandle new_dynamic_texture_2d(uint32_t width, uint32_t height, uint32_t mips, u32 gxFormat,
-diff --git aurora-orig/lib/gx/command_processor.cpp aurora/lib/gx/command_processor.cpp
-index 136ffb6..0f17873 100644
---- aurora-orig/lib/gx/command_processor.cpp
-+++ aurora/lib/gx/command_processor.cpp
-@@ -14,6 +14,12 @@
- 
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 54f9d93..6667a7c 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -16,6 +16,12 @@
+ #include <absl/container/flat_hash_map.h>
  #include <tracy/Tracy.hpp>
  
 +#if defined(HBX_SWITCH2)
@@ -1253,18 +1249,16 @@ index 136ffb6..0f17873 100644
  #include <algorithm>
  #include <cmath>
  #include <cstdint>
-@@ -597,6 +603,24 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -681,6 +687,22 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8*
    } else if (interpolate && cache.interpRecorded && vertices != nullptr) {
      extend_interpolation_draw(usage.mask);
    }
 +#if defined(HBX_SWITCH2)
 +  if (gfx::hbx_capture_frame(gfx::current_frame())) {
 +    if (std::FILE* file = gfx::hbx_draw_file(gfx::current_frame())) {
-+      std::fprintf(file, "prim %d fmt %d verts %u pipe %llx uniform %u %llx", static_cast<int>(prim),
++      std::fprintf(file, "prim %d fmt %d verts %u pipe %llx uniform %u", static_cast<int>(prim),
 +                   static_cast<int>(fmt), static_cast<unsigned>(vtxCount),
-+                   static_cast<unsigned long long>(xxh3_hash(cache.pipelineRef)), cache.uniformRange.size,
-+                   static_cast<unsigned long long>(
-+                       XXH3_64bits(gfx::uniform_data(cache.uniformRange), cache.uniformRange.size)));
++                   static_cast<unsigned long long>(xxh3_hash(cache.pipelineRef)), cache.uniformRange.size);
 +      for (u32 i = 0; i < MaxTextures; ++i) {
 +        if (cache.shaderInfo.sampledTextures.test(i) && state.textures[i]) {
 +          const auto& tex = state.textures[i];
@@ -1278,11 +1272,11 @@ index 136ffb6..0f17873 100644
    if (cache.config.shaderConfig.fogRangeEnabled) {
      const auto key = fog_range_lut_key();
      if (!cache.hasFogRange || cache.fogRangeKey != key) {
-diff --git aurora-orig/lib/gx/fifo.cpp aurora/lib/gx/fifo.cpp
-index afe6328..d3294b1 100644
---- aurora-orig/lib/gx/fifo.cpp
-+++ aurora/lib/gx/fifo.cpp
-@@ -6,12 +6,22 @@
+diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
+index 4f556a8..ad0a157 100644
+--- a/lib/gx/fifo.cpp
++++ b/lib/gx/fifo.cpp
+@@ -9,6 +9,7 @@
  
  #include <algorithm>
  #include <atomic>
@@ -1290,9 +1284,10 @@ index afe6328..d3294b1 100644
  #include <cstring>
  #include <limits>
  #include <mutex>
- 
+@@ -16,6 +17,14 @@
  #include <tracy/Tracy.hpp>
  
+ extern "C" void __GXInvalidateVtxState();
 +#if defined(HBX_SWITCH2)
 +extern "C" void hbxl_pin_next_thread(int core) __attribute__((weak));
 +#endif
@@ -1301,26 +1296,10 @@ index afe6328..d3294b1 100644
 +std::atomic<uint64_t> aurora_hbx_drain_us{0};
 +std::atomic<uint64_t> aurora_hbx_drain_count{0};
 +#endif
-+
+ 
  namespace aurora::gx::fifo {
  namespace detail {
- uint8_t* sBufferData = nullptr;
-@@ -87,8 +97,14 @@ void process_to(uint64_t target, std::memory_order order) noexcept {
-     }
-     processed += result.bytesProcessed;
-     sProcessed.store(processed, order);
-+#if !defined(HBX_SWITCH2)
-     sProcessed.notify_all();
-+#endif
-   }
-+#if defined(HBX_SWITCH2)
-+  // Once per batch: a wake-up per command costs more than the commands do here.
-+  sProcessed.notify_all();
-+#endif
- }
- 
- void worker_main(std::stop_token token) noexcept {
-@@ -105,6 +121,18 @@ void worker_main(std::stop_token token) noexcept {
+@@ -149,6 +158,18 @@ void worker_main(std::stop_token token) noexcept {
      if (token.stop_requested()) {
        break;
      }
@@ -1339,7 +1318,7 @@ index afe6328..d3294b1 100644
      sWorkerWake.wait(event, std::memory_order_acquire);
    }
  }
-@@ -113,6 +141,11 @@ void start_worker() {
+@@ -157,6 +178,11 @@ void start_worker() {
    if (kProcessingMode != ProcessingMode::Thread || sWorkerThread.joinable()) {
      return;
    }
@@ -1351,7 +1330,7 @@ index afe6328..d3294b1 100644
    sWorkerThread = thread::Thread{{
                                       .name = "Aurora FIFO processor",
                                       .affinity = thread::Affinity::SharedCache,
-@@ -276,12 +309,27 @@ void drain() {
+@@ -330,6 +356,14 @@ void drain() {
      wake_worker();
  
      uint64_t processed = sProcessed.load(std::memory_order_acquire);
@@ -1364,10 +1343,11 @@ index afe6328..d3294b1 100644
 +    }
 +#endif
      if (processed < target) {
-       do {
-         sProcessed.wait(processed, std::memory_order_acquire);
-         processed = sProcessed.load(std::memory_order_acquire);
-       } while (processed < target);
+       sDrainWaiters.fetch_add(1, std::memory_order_seq_cst);
+       processed = sProcessed.load(std::memory_order_seq_cst);
+@@ -339,6 +373,13 @@ void drain() {
+       }
+       sDrainWaiters.fetch_sub(1, std::memory_order_relaxed);
      }
 +#if defined(HBX_SWITCH2)
 +    aurora_hbx_drain_us.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(
@@ -1379,10 +1359,10 @@ index afe6328..d3294b1 100644
      break;
    }
    }
-diff --git aurora-orig/lib/gx/gx.cpp aurora/lib/gx/gx.cpp
-index e373bf0..6c7b082 100644
---- aurora-orig/lib/gx/gx.cpp
-+++ aurora/lib/gx/gx.cpp
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+index f87c195..fafa745 100644
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
 @@ -27,6 +27,13 @@
  
  static aurora::Module Log("aurora::gx");
@@ -1397,7 +1377,7 @@ index e373bf0..6c7b082 100644
  namespace aurora::gx {
  using webgpu::g_device;
  using webgpu::g_graphicsConfig;
-@@ -462,6 +469,43 @@ void set_render_scissor(const gfx::ClipRect& scissor) noexcept {
+@@ -464,6 +471,43 @@ void set_render_scissor(const gfx::ClipRect& scissor) noexcept {
  
  const gfx::TextureBind& get_texture(GXTexMapID id) noexcept { return g_gxState.textures[static_cast<size_t>(id)]; }
  
@@ -1441,7 +1421,7 @@ index e373bf0..6c7b082 100644
  wgpu::RenderPipeline build_pipeline(const PipelineConfig& config, const gfx::RenderTargetLayout& layout,
                                      const PipelineOptions& options, ArrayRef<wgpu::VertexBufferLayout> vtxBuffers,
                                      wgpu::ShaderModule shader, const char* label) noexcept {
-@@ -512,7 +556,21 @@ wgpu::RenderPipeline build_pipeline(const PipelineConfig& config, const gfx::Ren
+@@ -514,7 +558,21 @@ wgpu::RenderPipeline build_pipeline(const PipelineConfig& config, const gfx::Ren
        .multisample = wgpu::MultisampleState{.count = layout.sampleCount},
        .fragment = &fragmentState,
    };
@@ -1463,7 +1443,7 @@ index e373bf0..6c7b082 100644
  }
  
  void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXVtxFmt fmt) noexcept {
-@@ -522,7 +580,9 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
+@@ -524,7 +582,9 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
    config.shaderConfig = {};
  	config.shaderConfig.forceAlphaOne = !g_gxState.colorUpdate && g_gxState.alphaUpdate &&
  		g_gxState.dstAlpha != UINT32_MAX && g_gxState.dstAlpha != 0;
@@ -1474,7 +1454,7 @@ index e373bf0..6c7b082 100644
  	config.shaderConfig.zTextureOp = g_gxState.zTextureOp;
  	if (g_gxState.zTextureOp != GX_ZT_DISABLE) {
  		config.shaderConfig.zTextureFormat = g_gxState.zTextureFormat;
-@@ -693,6 +753,18 @@ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept {
+@@ -695,6 +755,18 @@ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept {
      } else {
        textureEntry.textureView = sEmptyTextureView.Get();
        samplerEntry.sampler = sEmptySampler.Get();
@@ -1493,11 +1473,11 @@ index e373bf0..6c7b082 100644
      }
    }
    const WGPUBindGroupDescriptor textureBindGroupDescriptor{
-diff --git aurora-orig/lib/gx/pipeline.hpp aurora/lib/gx/pipeline.hpp
-index e05f211..2090af3 100644
---- aurora-orig/lib/gx/pipeline.hpp
-+++ aurora/lib/gx/pipeline.hpp
-@@ -19,6 +19,12 @@ struct DrawData {
+diff --git a/lib/gx/pipeline.hpp b/lib/gx/pipeline.hpp
+index 9a6f612..f85085d 100644
+--- a/lib/gx/pipeline.hpp
++++ b/lib/gx/pipeline.hpp
+@@ -20,6 +20,12 @@ struct DrawData {
    uint32_t dstAlpha;
  };
  
@@ -1510,11 +1490,11 @@ index e05f211..2090af3 100644
  constexpr uint32_t GXPipelineConfigVersion = 14;
  struct PipelineConfig {
    uint32_t version = GXPipelineConfigVersion;
-diff --git aurora-orig/lib/gx/shader.cpp aurora/lib/gx/shader.cpp
-index 893d6a3..3863585 100644
---- aurora-orig/lib/gx/shader.cpp
-+++ aurora/lib/gx/shader.cpp
-@@ -10,6 +10,7 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+index b4d110e..7fcf0e1 100644
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -11,6 +11,7 @@
  #include <dolphin/gx/GXEnum.h>
  
  #include <absl/container/flat_hash_set.h>
@@ -1522,7 +1502,7 @@ index 893d6a3..3863585 100644
  #include <mutex>
  #include <string_view>
  #include <utility>
-@@ -887,6 +888,10 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
+@@ -886,6 +887,10 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
    std::string_view intMax = alpha ? "255"sv : "vec3i(255)"sv;
    std::string_view shift7 = alpha ? "7u"sv : "vec3u(7u)"sv;
    std::string_view shift8 = alpha ? "8u"sv : "vec3u(8u)"sv;
@@ -1533,7 +1513,7 @@ index 893d6a3..3863585 100644
    std::string outVar = fmt::format("out.cc{}", i);
    std::string_view posVar = "mv_pos"sv;
    std::string_view nrmVar = "mv_nrm"sv;
-@@ -908,9 +913,9 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
+@@ -907,9 +912,9 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
    if (!cc.lightingEnabled) {
      // The XF lighting block consumes and produces 8-bit channel values even when lighting is disabled.
      if (alpha) {
@@ -1545,7 +1525,7 @@ index 893d6a3..3863585 100644
    }
  
    GXDiffuseFn diffFn = cc.diffFn;
-@@ -925,7 +930,7 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
+@@ -924,7 +929,7 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
            var dist_attn = dot(light.dist_att, vec3f(1.0, dist, dist2));
            attn = max(0.0, cos_attn / dist_attn);)""");
    } else if (cc.attnFn == GX_AF_SPEC) {
@@ -1554,7 +1534,7 @@ index 893d6a3..3863585 100644
                                                   : "dot(light.dist_att, vec3f(1.0, attn, attn * attn))";
      // A zero distance term saturates rather than dividing by zero.
      lightAttnFn = fmt::format(R"""(
-@@ -949,7 +954,7 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
+@@ -948,7 +953,7 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
            var ldir = light.pos - {0};
            var dist2 = dot(ldir, ldir);
            var dist = sqrt(dist2);
@@ -1563,7 +1543,7 @@ index 893d6a3..3863585 100644
                                  posVar);
    }
  
-@@ -970,20 +975,20 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
+@@ -969,20 +974,20 @@ auto lighting_func(const ShaderConfig& config, const ColorChannelConfig& cc, u8
              : fmt::format("vec4f(vec3f((material * (lacc + (lacc >> {}))) >> {}) / 255.0, 1.0)", shift7, shift8);
    return fmt::format(R"""(
      {{
@@ -1588,7 +1568,7 @@ index 893d6a3..3863585 100644
  }
  
  absl::flat_hash_set<gfx::ShaderRef> s_seenShaders;
-@@ -1366,7 +1371,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+@@ -1365,7 +1370,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
        // Emboss bump: offset the source texcoord by the light projected onto tangent/binormal
        const u32 lightIdx = tcg.type - GX_TG_BUMP0;
        vtxXfrAttrs += fmt::format(
@@ -1597,7 +1577,7 @@ index 893d6a3..3863585 100644
            "\n    let bump_tan{0} = vec4f(in_tangent, 0.0) * ubuf.nrm_mtx[in_pnmtxidx];"
            "\n    let bump_bin{0} = vec4f(in_binrm, 0.0) * ubuf.nrm_mtx[in_pnmtxidx];"
            "\n    out.tex{0}_uv = tc{2}_proj.xy + vec2f(dot(bump_ldir{0}, bump_tan{0}), dot(bump_ldir{0}, "
-@@ -1419,7 +1424,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+@@ -1418,7 +1423,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
      }
  
      if (tcg.normalize) {
@@ -1606,7 +1586,7 @@ index 893d6a3..3863585 100644
      }
  
      if (tcg.postMtx == GX_PTIDENTITY) {
-@@ -1675,7 +1680,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+@@ -1674,7 +1679,7 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
          fragmentFnPre += fmt::format("\n    t_TexCoord = {};", finalCoord);
        }
        // Coordinates wrap at 24 bits
@@ -1615,7 +1595,7 @@ index 893d6a3..3863585 100644
  
        if (needsTextureSample && hasBaseTexture) {
          fragmentFnPre += fmt::format("\n    var ind{0}_uv = vec2f(t_TexCoord) / (ubuf.tex{1}_size_bias.xy * 128.0);",
-@@ -1750,48 +1755,31 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+@@ -1749,48 +1754,31 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
          "}";
      uniBufAttrs += "\n    fog: Fog,";
  
@@ -1684,7 +1664,7 @@ index 893d6a3..3863585 100644
  
      fragmentFn += "\n    prev = vec4f(mix(prev.rgb, ubuf.fog.color.rgb, clamp(fogZ, 0.0, 1.0)), prev.a);";
    }
-@@ -1877,6 +1865,27 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
+@@ -1876,6 +1864,27 @@ std::string build_shader_source(const ShaderConfig& config, DstAlphaMode dstAlph
    std::string fragmentOutput;
    std::string_view fragmentOutputType = "@location(0) vec4f"sv;
    std::string fragmentReturn = "\n    return prev;"s;
@@ -1712,7 +1692,7 @@ index 893d6a3..3863585 100644
    if (normalAttachment != UINT32_MAX) {
      fragmentOutput = fmt::format(
          "\nstruct FragmentOutput {{\n"
-@@ -1940,6 +1949,20 @@ fn bswap16(v: u32, le: bool) -> u32 {{
+@@ -1939,6 +1948,20 @@ fn bswap16(v: u32, le: bool) -> u32 {{
    return select(((v & 0xFFu) << 8u) | (v >> 8u), v, le);
  }}
  
@@ -1733,7 +1713,7 @@ index 893d6a3..3863585 100644
  fn load_word(p: ptr<storage, array<u32>>, word_idx: u32) -> u32 {{
    // This guard is not expected to handle routine out-of-bounds accesses.
    // It appears to discourage some Adreno drivers/optimizers from storage buffer
-@@ -2260,6 +2283,11 @@ fn tev_overflow_vec3f(in: vec3f) -> vec3f {{
+@@ -2259,6 +2282,11 @@ fn tev_overflow_vec3f(in: vec3f) -> vec3f {{
    return (byte_space - floor(byte_space / 256.0) * 256.0) / 255.0;
  }}
  
@@ -1745,11 +1725,11 @@ index 893d6a3..3863585 100644
  fn tev_overflow_vec4f(in: vec4f) -> vec4f {{
    let byte_space = in * 255.0;
    return (byte_space - floor(byte_space / 256.0) * 256.0) / 255.0;
-diff --git aurora-orig/lib/gx/shader_info.cpp aurora/lib/gx/shader_info.cpp
-index f5df625..a74874b 100644
---- aurora-orig/lib/gx/shader_info.cpp
-+++ aurora/lib/gx/shader_info.cpp
-@@ -507,7 +507,7 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+index c5f849a..dcfcf4c 100644
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -505,7 +505,7 @@ static void fill_uniform(ByteBuffer& buf, const ShaderInfo& info) noexcept {
      const float logicalWidth = std::max(g_gxState.logicalViewport.width, 1.f);
      const float renderWidth = std::max(g_gxState.renderViewport.width, 1.f);
      Fog fog{
@@ -1758,10 +1738,10 @@ index f5df625..a74874b 100644
          .a = state.a,
          .b = state.b,
          .c = state.c,
-diff --git aurora-orig/lib/gx/texture.cpp aurora/lib/gx/texture.cpp
-index 7647439..4cd260a 100644
---- aurora-orig/lib/gx/texture.cpp
-+++ aurora/lib/gx/texture.cpp
+diff --git a/lib/gx/texture.cpp b/lib/gx/texture.cpp
+index 4d2c6a0..1b563cd 100644
+--- a/lib/gx/texture.cpp
++++ b/lib/gx/texture.cpp
 @@ -22,6 +22,13 @@
  #include <optional>
  #include <utility>
@@ -1776,7 +1756,7 @@ index 7647439..4cd260a 100644
  namespace aurora::gx {
  namespace {
  constexpr Module Log{"aurora::gx::texture"};
-@@ -209,6 +216,23 @@ void clear_texture_dependency(u32 texObjId, const CachedTextureEntry& entry) {
+@@ -245,6 +252,23 @@ void clear_texture_dependency(u32 texObjId, const CachedTextureEntry& entry) {
    clear_texture_dependency(texObjId, entry.tlutObjId, entry.replacementId);
  }
  
@@ -1800,17 +1780,17 @@ index 7647439..4cd260a 100644
  uint64_t source_generation(const void* data, size_t size) noexcept {
    return gfx::presentation::guest_write_generation(data, size);
  }
-@@ -737,6 +761,9 @@ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj) {
-       const size_t sourceBytes = texture_source_size(obj.format(), obj.width(), obj.height(), obj.mip_count());
-       handle = gfx::new_static_texture_2d(obj.width(), obj.height(), obj.mip_count(), obj.format(),
-                                           {static_cast<const uint8_t*>(obj.data), sourceBytes}, false, nameStr);
+@@ -645,6 +669,9 @@ gfx::TextureHandle new_static_source_texture(const GXTexObj_& obj, const Texture
+   const size_t sourceBytes = texture::texture_source_size(obj.format(), obj.width(), obj.height(), obj.mip_count());
+   auto handle = gfx::new_static_texture_2d(obj.width(), obj.height(), obj.mip_count(), obj.format(),
+                                            {static_cast<const uint8_t*>(obj.data), sourceBytes}, false, nameStr);
 +#if defined(HBX_SWITCH2)
-+      hbx_note_texture_miss(obj, sourceBytes);
++  hbx_note_texture_miss(obj, sourceBytes);
 +#endif
-       ++s_stats.misses;
-       s_stats.uploadBytes += texture_handle_size(handle);
-       cache_content_texture(std::move(keys->contentKey), handle);
-@@ -797,6 +824,9 @@ gfx::TextureHandle resolve_static_palette_texture(const GXTexObj_& obj, const GX
+   ++s_stats.misses;
+   s_stats.uploadBytes += texture_handle_size(handle);
+   return handle;
+@@ -924,6 +951,9 @@ gfx::TextureHandle resolve_static_palette_texture(const GXTexObj_& obj, const GX
        handle = gfx::new_static_texture_2d(obj.width(), obj.height(), obj.mip_count(), GX_TF_RGBA8_PC,
                                            {converted.data.data(), converted.data.size()}, false,
                                            "GX Static Palette Texture");
@@ -1820,7 +1800,7 @@ index 7647439..4cd260a 100644
        handle->hasArbitraryMips = converted.hasArbitraryMips;
        ++s_stats.misses;
        s_stats.uploadBytes += texture_handle_size(handle);
-@@ -962,6 +992,15 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+@@ -1097,6 +1127,15 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
        }
      } else if (copyRef != nullptr) {
        handle = copyRef->handle;
@@ -1836,10 +1816,10 @@ index 7647439..4cd260a 100644
      } else if (obj.has_data()) {
        handle = texture::resolve_static_texture(obj);
      }
-diff --git aurora-orig/lib/webgpu/gpu.cpp aurora/lib/webgpu/gpu.cpp
-index 6f4caab..3cf59d7 100644
---- aurora-orig/lib/webgpu/gpu.cpp
-+++ aurora/lib/webgpu/gpu.cpp
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index ade69bd..b92c56f 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
 @@ -5,6 +5,8 @@
  #include <array>
  #include <cmath>
@@ -1849,7 +1829,7 @@ index 6f4caab..3cf59d7 100644
  #include <span>
  #include <string>
  #include <string_view>
-@@ -36,6 +38,32 @@
+@@ -37,6 +39,32 @@
  namespace aurora::webgpu {
  static Module Log("aurora::gpu");
  
@@ -1882,7 +1862,7 @@ index 6f4caab..3cf59d7 100644
  wgpu::Device g_device;
  wgpu::Queue g_queue;
  wgpu::Surface g_surface;
-@@ -816,6 +844,148 @@ static bool create_surface() {
+@@ -823,6 +851,148 @@ static bool create_surface() {
    return true;
  }
  
@@ -2031,7 +2011,7 @@ index 6f4caab..3cf59d7 100644
  bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
    if (!g_instance) {
      Log.info("Creating WebGPU instance");
-@@ -1017,6 +1187,25 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -1037,6 +1207,25 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
        }
  #endif
      }
@@ -2057,7 +2037,7 @@ index 6f4caab..3cf59d7 100644
      std::string featureList;
      for (auto featureName : requiredFeatures) {
        featureList += "\n  ";
-@@ -1025,6 +1214,13 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -1045,6 +1234,13 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
      Log.info("Enabling features: {}", featureList);
  #ifdef WEBGPU_DAWN
      wgpu::DawnCacheDeviceDescriptor cacheDescriptor({.nextInChain = nullptr});
@@ -2071,7 +2051,7 @@ index 6f4caab..3cf59d7 100644
      cacheDescriptor.SetDawnLoadCacheDataCallback(
          [](std::span<const std::byte> key, std::span<std::byte> value) noexcept -> size_t {
            return load_from_cache(key.data(), key.size(), value.data(), value.size(), nullptr);
-@@ -1058,6 +1254,19 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -1078,6 +1274,19 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
          // https://github.com/TwilitRealm/dusklight/issues/2563
          "use_spirv_reconvergence_mode",
      };
@@ -2091,7 +2071,7 @@ index 6f4caab..3cf59d7 100644
      wgpu::DawnTogglesDescriptor togglesDescriptor(wgpu::DawnTogglesDescriptor::Init{
          .nextInChain = &cacheDescriptor,
          .enabledToggleCount = enableToggles.size(),
-@@ -1065,6 +1274,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -1085,6 +1294,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
          .disabledToggleCount = disableToggles.size(),
          .disabledToggles = disableToggles.data(),
      });
@@ -2099,7 +2079,7 @@ index 6f4caab..3cf59d7 100644
  #endif
      wgpu::DeviceDescriptor deviceDescriptor({
  #ifdef WEBGPU_DAWN
-@@ -1130,6 +1340,11 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -1153,6 +1363,11 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
    auto presentMode = select_present_mode(g_surfaceCapabilities);
    Log.info("Using surface format {}, present mode {}", magic_enum::enum_name(surfaceFormat),
             magic_enum::enum_name(presentMode));
@@ -2111,7 +2091,7 @@ index 6f4caab..3cf59d7 100644
    const auto size = window::get_window_size();
    g_graphicsConfig = GraphicsConfig{
        .surfaceConfiguration =
-@@ -1172,6 +1387,13 @@ void shutdown() {
+@@ -1220,6 +1435,13 @@ void shutdown() {
    g_graphicsConfig.normalBuffer = false;
    g_queue = {};
    g_surface = {};
@@ -2125,10 +2105,10 @@ index 6f4caab..3cf59d7 100644
    g_device = {};
    g_adapter = {};
    g_instance = {};
-diff --git aurora-orig/lib/webgpu/gpu_cache.cpp aurora/lib/webgpu/gpu_cache.cpp
+diff --git a/lib/webgpu/gpu_cache.cpp b/lib/webgpu/gpu_cache.cpp
 index 6fb60ad..500ac08 100644
---- aurora-orig/lib/webgpu/gpu_cache.cpp
-+++ aurora/lib/webgpu/gpu_cache.cpp
+--- a/lib/webgpu/gpu_cache.cpp
++++ b/lib/webgpu/gpu_cache.cpp
 @@ -1,5 +1,6 @@
  #include <cstring>
  #include <cstdint>

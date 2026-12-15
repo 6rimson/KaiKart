@@ -18,5 +18,9 @@ void ReleaseControllers() noexcept;
 // Once a frame, before Aurora's events: the game's window follows the console's screen when it
 // docks or undocks, and the menus scale with it.
 void FollowConsoleDisplay() noexcept;
+#if defined(HBX_SWITCH2)
+// Leaves the game the way the port menu's Return to launcher does (kaiHEN: back to hbmenu).
+[[noreturn]] void ConsoleReturnNow() noexcept;
+#endif
 #endif
 } // namespace settings_overlay

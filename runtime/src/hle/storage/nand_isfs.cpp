@@ -3,6 +3,7 @@
 // Shared state and helpers live in nand_internal.h.
 
 #include "nand_internal.h"
+#include "host_file.h"
 #include "runtime_stall.h"
 
 #include "discord_presence.h"
@@ -75,6 +76,10 @@ static constexpr uint32_t DOLPHIN_IOCTL_DISCORD_SET_CLIENT = 0x07;
 static constexpr uint32_t DOLPHIN_IOCTL_DISCORD_SET_PRESENCE = 0x08;
 static constexpr uint32_t DOLPHIN_IOCTL_DISCORD_RESET = 0x09;
 static constexpr uint32_t DOLPHIN_IOCTL_GET_SYSTEM_TIME = 0x0A;
+// WiiCompiled-only Discord invite commands, far above Dolphin's range. Pulsar only sends them after
+// GET_VERSION reported this device, so real Dolphin never sees them.
+static constexpr uint32_t WIICOMPILED_IOCTL_DISCORD_SET_JOIN = 0x100;
+static constexpr uint32_t WIICOMPILED_IOCTL_DISCORD_TAKE_JOIN = 0x101;
 static constexpr uint32_t SHA_IOCTL_INIT = 0;
 static constexpr uint32_t SHA_IOCTL_UPDATE = 1;
 static constexpr uint32_t SHA_IOCTL_FINAL = 2;
@@ -268,6 +273,49 @@ static int32_t HandleDolphinIoctlv(uint32_t cmd, uint32_t numIn, uint32_t numOut
             }
             return ISFS_OK;
 
+        case WIICOMPILED_IOCTL_DISCORD_SET_JOIN: {
+            // in: party id, join secret (an empty secret withdraws the invite)
+            if (numIn != 2 || numOut != 0 || vectorPtr == 0) {
+                return ISFS_EINVAL;
+            }
+            const IosVector partyId = ReadIosVector(vectorPtr, 0);
+            const IosVector secret = ReadIosVector(vectorPtr, 1);
+            if (!IsValidGuestRange(partyId.address, partyId.size) || !IsValidGuestRange(secret.address, secret.size)) {
+                return ISFS_EINVAL;
+            }
+            if (RuntimeConfigFile::DiscordPresenceEnabled()) {
+                DiscordPresence::JoinInfo join;
+                join.partyId = ReadGuestCString(partyId.address, partyId.size);
+                join.secret = ReadGuestCString(secret.address, secret.size);
+                DiscordPresence::SetJoin(std::move(join));
+            }
+            return ISFS_OK;
+        }
+
+        case WIICOMPILED_IOCTL_DISCORD_TAKE_JOIN: {
+            // in: u32 milliseconds the boot query may wait; out: NUL-terminated accepted secret or ""
+            if (numIn != 1 || !singleOut(1u, out)) {
+                return ISFS_EINVAL;
+            }
+            const IosVector wait = ReadIosVector(vectorPtr, 0);
+            if (wait.size < 4 || !Memory::Contains(wait.address, 4)) {
+                return ISFS_EINVAL;
+            }
+            std::string secret;
+            if (RuntimeConfigFile::DiscordPresenceEnabled()) {
+                secret = DiscordPresence::TakeJoinSecret(std::min<uint32_t>(Memory::Read32(wait.address), 10000u));
+            }
+            if (secret.size() >= out.size) {
+                RT_LOG(RT_TAG_RUNTIME) << "Dropping a Discord invite secret too long for the guest buffer" << std::endl;
+                secret.clear();
+            }
+            if (!WriteGuestBytes(out.address, out.size, reinterpret_cast<const uint8_t*>(secret.c_str()),
+                                 secret.size() + 1)) {
+                return ISFS_EINVAL;
+            }
+            return ISFS_OK;
+        }
+
         case DOLPHIN_IOCTL_GET_SYSTEM_TIME: {
             if (!singleOut(8u, out)) {
                 return ISFS_EINVAL;
@@ -396,6 +444,10 @@ extern "C" int32_t NAND_IOS_Open_HLE(uint32_t pathPtr, uint32_t mode) {
     
     // It's a NAND file path
     const std::filesystem::path hostPath = TranslateNandPath(path);
+    if (hostPath.empty()) {
+        LogNandError("IOS_Open", "FAILED to translate path '%s'", path);
+        return ISFS_EINVAL;
+    }
 
     if (const auto result = NandCheckSystemSaveRead("IOS_Open", hostPath, mode, true))
         return *result;
@@ -484,11 +536,12 @@ extern "C" int32_t NAND_IOS_Read_HLE(uint32_t fd, uint32_t bufferPtr, uint32_t l
         return 0;
     }
     
-    uint8_t* buffer = (uint8_t*)Memory::GetPointer(bufferPtr);
-    if (!buffer) {
-        LogNandError("IOS_Read", "invalid buffer ptr 0x%08X", bufferPtr);
+    // The host pointer is only valid for the range it was resolved with.
+    if (!Memory::Contains(bufferPtr, length)) {
+        LogNandError("IOS_Read", "invalid buffer 0x%08X length=%u", bufferPtr, length);
         return ISFS_EINVAL;
     }
+    uint8_t* buffer = Memory::GetPointer(bufferPtr, length);
     
     size_t bytesRead = std::fread(buffer, 1, length, handle->file);
     handle->position += static_cast<uint32_t>(bytesRead);
@@ -509,11 +562,11 @@ extern "C" int32_t NAND_IOS_Write_HLE(uint32_t fd, uint32_t bufferPtr, uint32_t 
         return 0;
     }
     
-    const uint8_t* buffer = (const uint8_t*)Memory::GetPointer(bufferPtr);
-    if (!buffer) {
-        LogNandError("IOS_Write", "invalid buffer ptr 0x%08X", bufferPtr);
+    if (!Memory::Contains(bufferPtr, length)) {
+        LogNandError("IOS_Write", "invalid buffer 0x%08X length=%u", bufferPtr, length);
         return ISFS_EINVAL;
     }
+    const uint8_t* buffer = Memory::GetPointer(bufferPtr, length);
     
     size_t bytesWritten = std::fwrite(buffer, 1, length, handle->file);
     std::fflush(handle->file);
@@ -595,7 +648,10 @@ extern "C" int32_t NAND_IOS_Ioctl_HLE(
                 }
                 const char* path = (const char*)Memory::GetPointer(inBufPtr + 6);
                 const std::filesystem::path hostPath = TranslateNandPath(path);
-                
+                if (hostPath.empty()) {
+                    return ISFS_EINVAL;
+                }
+
                 if (CreateDirectoryPath(hostPath)) {
                     return ISFS_OK;
                 }
@@ -629,9 +685,11 @@ extern "C" int32_t NAND_IOS_Ioctl_HLE(
                 
                 // Return fake attributes (owner UID, group ID, permissions)
                 // Format: u32 ownerID, u16 groupID, u8 ownerPerm, u8 groupPerm, u8 otherPerm, u8 attrs
-                uint8_t* outBuf = (uint8_t*)Memory::GetPointer(outBufPtr);
-                if (outBuf && outLen >= 0x4c) {
-                    std::memset(outBuf, 0, outLen);
+                if (outLen >= 0x4c) {
+                    if (!Memory::Contains(outBufPtr, outLen)) {
+                        return ISFS_EINVAL;
+                    }
+                    std::memset(Memory::GetPointer(outBufPtr, outLen), 0, outLen);
                     // Owner UID = 0
                     Memory::Write32(outBufPtr, 0);
                     // Group ID = 0
@@ -646,20 +704,21 @@ extern "C" int32_t NAND_IOS_Ioctl_HLE(
             }
             
             case ISFS_IOCTL_CREATEFILE: {
-                if (!inBufPtr || inLen < 0x4c) {
+                if (!inBufPtr || inLen < 0x4c || !Memory::Contains(inBufPtr, 0x4c)) {
                     return ISFS_EINVAL;
                 }
                 const char* path = (const char*)Memory::GetPointer(inBufPtr + 6);
+                if (!std::memchr(path, '\0', 64)) {
+                    return ISFS_EINVAL;
+                }
                 const std::filesystem::path hostPath = TranslateNandPath(path);
+                if (hostPath.empty()) {
+                    return ISFS_EINVAL;
+                }
                 CreateParentDirectories(hostPath);
 
-                // Create empty file
-                FILE* f = NandFopen(hostPath, "wb");
-                if (f) {
-                    std::fclose(f);
-                    return ISFS_OK;
-                }
-                return ISFS_EIO;
+                const int result = RuntimeHostFile::CreateExclusive(hostPath);
+                return result == 0 ? ISFS_OK : result == EEXIST ? ISFS_EEXIST : ISFS_EIO;
             }
             
             case ISFS_IOCTL_GETFILESTATS: {

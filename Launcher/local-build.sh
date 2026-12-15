@@ -101,29 +101,40 @@ Usage: local-build.sh --output-dir DIR [options]
 EOF
 }
 
+# Same guard as Prepare-NativePrebuilt.sh: a value-taking option must not swallow a missing,
+# empty, or option-like value (issue #274).
+require_value() {
+    if [[ $# -lt 2 || -z "$2" ]]; then
+        fail "$1 requires a value"
+    fi
+    if [[ "$2" == --* || "$2" == -h ]]; then
+        fail "$1 requires a value; \"$2\" looks like another option"
+    fi
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --workspace) workspace=$(cd "$2" && pwd); shift 2 ;;
-        --profile) profile=$2; shift 2 ;;
-        --output-dir) output_dir=$2; shift 2 ;;
-        --base-output-dir) base_output_dir=$2; shift 2 ;;
-        --retro-rewind-package-dir) retro_rewind_package_dir=$2; shift 2 ;;
-        --retro-wfc-offline-dir) retro_wfc_offline_dir=$2; shift 2 ;;
+        --workspace) require_value "$@"; workspace=$(cd "$2" && pwd); shift 2 ;;
+        --profile) require_value "$@"; profile=$2; shift 2 ;;
+        --output-dir) require_value "$@"; output_dir=$2; shift 2 ;;
+        --base-output-dir) require_value "$@"; base_output_dir=$2; shift 2 ;;
+        --retro-rewind-package-dir) require_value "$@"; retro_rewind_package_dir=$2; shift 2 ;;
+        --retro-wfc-offline-dir) require_value "$@"; retro_wfc_offline_dir=$2; shift 2 ;;
         --skip-retro-wfc-payload) skip_retro_wfc_payload=1; shift ;;
         --force-clean-build) force_clean_build=1; shift ;;
-        --parallel) parallel_override=$2; shift 2 ;;
-        --cc) cc_override=$2; shift 2 ;;
-        --cxx) cxx_override=$2; shift 2 ;;
-        --fuse-ld) fuse_ld_override=$2; shift 2 ;;
-        --cmake) cmake_override=$2; shift 2 ;;
-        --ninja) ninja_override=$2; shift 2 ;;
-        --dotnet) dotnet_override=$2; shift 2 ;;
-        --translator-dll) translator_dll_override=$2; shift 2 ;;
-        --translator-bin) translator_bin_override=$2; shift 2 ;;
-        --native-prebuilt-dir) native_prebuilt_dir=$2; shift 2 ;;
-        --sysroot) sysroot=$2; shift 2 ;;
-        --setup-version) setup_version=$2; shift 2 ;;
-        --x86-cpu-profile) x86_cpu_profile=$2; shift 2 ;;
+        --parallel) require_value "$@"; parallel_override=$2; shift 2 ;;
+        --cc) require_value "$@"; cc_override=$2; shift 2 ;;
+        --cxx) require_value "$@"; cxx_override=$2; shift 2 ;;
+        --fuse-ld) require_value "$@"; fuse_ld_override=$2; shift 2 ;;
+        --cmake) require_value "$@"; cmake_override=$2; shift 2 ;;
+        --ninja) require_value "$@"; ninja_override=$2; shift 2 ;;
+        --dotnet) require_value "$@"; dotnet_override=$2; shift 2 ;;
+        --translator-dll) require_value "$@"; translator_dll_override=$2; shift 2 ;;
+        --translator-bin) require_value "$@"; translator_bin_override=$2; shift 2 ;;
+        --native-prebuilt-dir) require_value "$@"; native_prebuilt_dir=$2; shift 2 ;;
+        --sysroot) require_value "$@"; sysroot=$2; shift 2 ;;
+        --setup-version) require_value "$@"; setup_version=$2; shift 2 ;;
+        --x86-cpu-profile) require_value "$@"; x86_cpu_profile=$2; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) fail "unknown argument: $1" ;;
     esac
@@ -190,6 +201,12 @@ require_command "$cxx_bin" cxx
 
 if [[ -n "$native_prebuilt_dir" ]]; then
     assert_file "$native_prebuilt_dir/native_prebuilt.cmake" "Native prebuilt package"
+    assert_file "$native_prebuilt_dir/provenance.json" "Native prebuilt provenance"
+    native_prebuilt_dir=$(cd "$native_prebuilt_dir" && pwd)
+    assert_file "$workspace/aurora-main/CMakeLists.txt" "Aurora source tree"
+    aurora_fingerprint=$(mkw_fingerprint_tree "$workspace/aurora-main" extern build)
+    "$cmake_bin" "-DAURORA_FINGERPRINT=$aurora_fingerprint" "-DPROVENANCE_FILE=$native_prebuilt_dir/provenance.json" \
+        -P "$script_dir/../runtime/cmake/AuroraFingerprint.cmake"
 fi
 
 host_supports_x86_64_v3() {
@@ -217,6 +234,9 @@ base_manifest=$base_manifest_dir/mkwii_base_manifest.json
 shards=$generated/build_shards
 build=$workspace/native-build
 translation_provenance=$generated/translation-provenance.json
+# Per-step skip records (translator --provenance-file); same layout as LocalBuild.ps1. They live
+# under generated/, so --force-clean-build discards them with everything else.
+step_provenance_dir=$generated/step-provenance
 toolchain_provenance=$build/toolchain-provenance.json
 retro_root=${retro_rewind_package_dir:-$workspace/PulsarPacks/completed/RetroRewind/RetroRewind6}
 
@@ -350,17 +370,29 @@ if (( reuse_base )) && (( builds_retro )); then
     fi
 fi
 
+# A fresh base-only translation writes the build shards in the same process, from the sources it
+# just emitted. Reused bases and Retro Rewind builds (whose shards also need translate-mod's
+# output) keep the separate emit-build-shards step below.
+fuse_build_shards=0
+if (( ! reuse_base )) && (( ! builds_retro )); then
+    fuse_build_shards=1
+fi
+
 if (( reuse_base )); then
     log_step reuse-base-translation "Reusing the completed base translation"
 else
-    rm -f "$translation_provenance"
+    rm -f "$translation_provenance" "$step_provenance_dir/emit-build-shards.json"
     mkdir -p "$generated" "$base_manifest_dir"
 
+    translate_args=(translate-recursive "$entry_point" --project "$project"
+        --outdir "$functions" --output-metadata "$base_metadata"
+        --production-source-bundle "$generated/base_translation_sources.bin"
+        --no-function-files --prune-stale --threads "$translator_threads")
+    if (( fuse_build_shards )); then
+        translate_args+=(--emit-build-shards "$shards" --native-source-dir "$workspace/runtime/src")
+    fi
     log_step translate-base "Translating the user-owned base game"
-    translator translate-recursive "$entry_point" --project "$project" \
-        --outdir "$functions" --output-metadata "$base_metadata" \
-        --production-source-bundle "$generated/base_translation_sources.bin" \
-        --no-function-files --prune-stale --threads "$translator_threads"
+    translator "${translate_args[@]}"
 
     log_step emit-base-manifest "Creating the local base translation manifest"
     translator emit-base-manifest --project "$project" --out "$base_manifest_dir" \
@@ -368,6 +400,8 @@ else
 
     mkw_write_identity "$translation_provenance" TranslationFingerprint "$translation_fingerprint"
 fi
+
+mkdir -p "$step_provenance_dir"
 
 if (( builds_retro )); then
     code_pul=$retro_root/Binaries/Code.pul
@@ -377,7 +411,8 @@ if (( builds_retro )); then
         --base-manifest "$base_manifest" --base-translation-output-metadata "$base_metadata"
         --code-pul "$code_pul" --mod-root "$retro_root" --mod-name "Retro Rewind"
         --region "$region" --out "$retro_out" --prefer-cached-inputs --emit-cpp
-        --threads "$translator_threads")
+        --threads "$translator_threads"
+        --provenance-file "$step_provenance_dir/translate-mod.json")
     if (( skip_retro_wfc_payload )); then
         translate_mod_args+=(--skip-retro-wfc)
     else
@@ -391,17 +426,22 @@ if (( builds_retro )); then
 fi
 
 log_step generate-data-init "Generating local game data initialization"
-translator generate-data-init --project "$project"
+translator generate-data-init --project "$project" --provenance-file "$step_provenance_dir/generate-data-init.json"
 
-shard_args=(emit-build-shards --project "$project" --base-metadata "$base_metadata"
-    --base-functions-dir "$functions" --native-source-dir "$workspace/runtime/src" --out "$shards")
-if (( builds_retro )); then
-    retro_out=$workspace/build/mods/retro_rewind_full_cpp
-    shard_args+=(--resolved-profile "$retro_out/resolved_dispatch_profile.json"
-        --retro-cpp-dir "$retro_out/cpp")
+if (( fuse_build_shards )); then
+    log_step emit-build-shards "Local native build shards were prepared during translation"
+else
+    shard_args=(emit-build-shards --project "$project" --base-metadata "$base_metadata"
+        --base-functions-dir "$functions" --native-source-dir "$workspace/runtime/src" --out "$shards"
+        --provenance-file "$step_provenance_dir/emit-build-shards.json")
+    if (( builds_retro )); then
+        retro_out=$workspace/build/mods/retro_rewind_full_cpp
+        shard_args+=(--resolved-profile "$retro_out/resolved_dispatch_profile.json"
+            --retro-cpp-dir "$retro_out/cpp")
+    fi
+    log_step emit-build-shards "Preparing local native build shards"
+    translator "${shard_args[@]}"
 fi
-log_step emit-build-shards "Preparing local native build shards"
-translator "${shard_args[@]}"
 
 # ---------------------------------------------------------------------------
 # Native configure + build. Deliberately not passing -DAURORA_DAWN_PROVIDER=package or
@@ -462,7 +502,8 @@ configure_args=(-S "$workspace/runtime" -B "$build" -G Ninja
     -DCMAKE_MAKE_PROGRAM="$ninja_bin"
     -DMKW_TRANSLATED_COMPILE_JOBS="$translated_jobs"
     -DMKW_SETUP_VERSION="$setup_version"
-    -DMKW_X86_CPU_PROFILE="$x86_cpu_profile")
+    -DMKW_X86_CPU_PROFILE="$x86_cpu_profile"
+    -DMKW_BUILD_PLATFORM_TESTS=OFF)
 # CMAKE_C_COMPILER/CXX_COMPILER stay stable across AppImage runs on their own (they're exactly
 # what's passed via -D above, and AppRun points --cc/--cxx at a symlink it re-targets at the
 # current mount every launch - see build-appimage.sh). CMAKE_AR/RANLIB/LINKER/ASM_COMPILER do NOT
@@ -486,7 +527,9 @@ if [[ -n "$fuse_ld_override" ]]; then
     configure_args+=(-DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=$fuse_ld_quoted")
 fi
 if [[ -n "$native_prebuilt_dir" ]]; then
-    configure_args+=(-DMKW_NATIVE_PREBUILT_DIR="$native_prebuilt_dir")
+    configure_args+=(-DMKW_NATIVE_PREBUILT_DIR="$native_prebuilt_dir" -DMKW_AURORA_DIR="$workspace/aurora-main")
+else
+    configure_args+=(-UMKW_NATIVE_PREBUILT_DIR)
 fi
 if [[ -n "$sysroot" ]]; then
     configure_args+=(-DCMAKE_SYSROOT="$sysroot")
@@ -528,11 +571,15 @@ publish_built_product() {
     local exe=$build/$target
     assert_file "$exe" "Locally compiled game executable"
     cp -f "$exe" "$destination/$target"
+    # cp -f keeps an existing destination's mode.
+    chmod 755 "$destination/$target"
     # cacert.pem is the TLS root bundle the mbed TLS path looks up beside the executable
     # (runtime/src/hle/net/network_ssl.cpp); without it HTTPS fails at runtime.
     for name in dsp_coef.bin initial_pipeline_cache.db cacert.pem; do
         [[ -f "$build/$name" ]] && cp -f "$build/$name" "$destination/"
     done
+    # The build only copies the bundle when the executable relinks.
+    [[ -f "$destination/cacert.pem" ]] || cp -f "$workspace/runtime/assets/certs/cacert.pem" "$destination/"
     [[ -d "$build/wii_bootstrap" ]] && cp -rf "$build/wii_bootstrap" "$destination/"
 
     local is_retro=0 code_pul_sha=null

@@ -35,6 +35,45 @@ bool SetsOffset(const std::string& original, const char* message) {
 
 int main() {
     {
+        std::istringstream input("[video]\nframe_interpolation_fps = 240\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "interp240.toml");
+        if (!Require(config.frameInterpolationFps == std::optional<uint32_t>{240u},
+                     "240 FPS frame interpolation setting was not loaded")) return 1;
+    }
+    for (const uint32_t fps : {300u, 360u}) {
+        std::istringstream input("[video]\nframe_interpolation_fps = " + std::to_string(fps) + "\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "interp_high.toml");
+        if (!Require(config.frameInterpolationFps == std::optional<uint32_t>{fps},
+                     "300/360 FPS frame interpolation setting was not loaded")) return 1;
+    }
+    {
+        // Only the listed targets are valid; anything between them is dropped.
+        std::istringstream input("[video]\nframe_interpolation_fps = 270\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "interp_bad.toml");
+        if (!Require(!config.frameInterpolationFps, "unsupported frame interpolation rate was accepted")) return 1;
+    }
+    {
+        std::istringstream input("[video]\ndebug_overlay = true\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "debug_overlay.toml");
+        if (!Require(config.debugOverlay == std::optional<bool>{true}, "debug overlay setting was not loaded")) return 1;
+    }
+    {
+        std::istringstream input("[video]\ndebug_overlay = \"yes\"\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "debug_overlay_bad.toml");
+        if (!Require(!config.debugOverlay, "invalid debug overlay setting was accepted")) return 1;
+    }
+    {
+        std::istringstream input("[video]\ndebug_options = true\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "debug_options.toml");
+        if (!Require(config.debugOptions == std::optional<bool>{true}, "debug options flag was not loaded")) return 1;
+    }
+    {
+        // Hidden by default: the flag is absent unless hand-edited in.
+        std::istringstream input("[video]\ndebug_overlay = true\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "debug_options_absent.toml");
+        if (!Require(!config.debugOptions, "debug options flag appeared without being set")) return 1;
+    }
+    {
         std::istringstream input("[video]\nmetalfx_spatial_upscaling = true\n");
         const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "enabled.toml");
         if (!Require(config.metalFxSpatialUpscaling == std::optional<bool>{true},
@@ -134,5 +173,33 @@ int main() {
                          document->at("video").at("advanced").at("foo").as_integer() == 1,
                      "key was not added to an implicit table")) return 1;
     }
+    {
+        std::istringstream input("[controller]\na_1 = \"south\"\nright_4 = \"east\"\nl_2 = \"west\"\n"
+                                 "a_0 = \"north\"\na_5 = \"north\"\nnotabutton_1 = \"south\"\n"
+                                 "a_x = \"south\"\na_3 = 1\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "ports.toml");
+        if (!Require(config.controllerPortButtons[0][0] == std::optional<std::string>{"south"} &&
+                         config.controllerPortButtons[3][11] == std::optional<std::string>{"east"} &&
+                         config.controllerPortButtons[1][6] == std::optional<std::string>{"west"},
+                     "valid per-port button overrides were not loaded")) return 1;
+        size_t setCount = 0;
+        for (const auto& portButtons : config.controllerPortButtons)
+            for (const auto& button : portButtons)
+                if (button) ++setCount;
+        if (!Require(setCount == 3, "out-of-range, non-string, or unknown per-port keys were accepted")) return 1;
+    }
+    {
+        std::istringstream input("[controller]\na = \"west\"\na_1 = \"south\"\nb_2 = \"east\"\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "ports-fallback.toml");
+        if (!Require(config.controllerButtons[0] == std::optional<std::string>{"west"} &&
+                         config.controllerPortButtons[0][0] == std::optional<std::string>{"south"} &&
+                         config.controllerPortButtons[1][1] == std::optional<std::string>{"east"},
+                     "shared and per-port button bindings were not kept apart")) return 1;
+    }
+    if (!Require(RuntimeConfigFile::PortControllerButtonKey(0, 0) == "a_1" &&
+                     RuntimeConfigFile::PortControllerButtonKey(3, 11) == "right_4" &&
+                     RuntimeConfigFile::PortControllerButtonKey(4, 0).empty() &&
+                     RuntimeConfigFile::PortControllerButtonKey(0, 12).empty(),
+                 "per-port button key layout is wrong")) return 1;
     return 0;
 }

@@ -39,6 +39,18 @@ while (($#)); do
 done
 [[ "$install_location" == user || "$install_location" == applications ]] || fail '--install-location must be user or applications'
 
+# Keep this inode outside Setup and BuildWorkspace; never unlink it. Darwin's
+# flock is shared by inherited descriptors and released when the last user exits.
+mkdir -p "$HOME/Library/Application Support/WiiCompiled"
+exec 9>>"$HOME/Library/Application Support/WiiCompiled/.setup.lock"
+/usr/bin/perl -MFcntl=:flock -e '
+    open(my $lock, ">&=9") or die "WiiCompiled setup: cannot open lock: $!\n";
+    flock($lock, LOCK_EX | LOCK_NB) or do {
+        print STDERR "WiiCompiled setup: another setup or game is running; try again when it exits.\n";
+        exit 75;
+    };
+'
+
 host_arch=$(uname -m)
 case "$host_arch" in arm64|x86_64) ;; *) fail "unsupported macOS architecture: $host_arch" ;; esac
 # Same x86-64-v2 check as runtime/src/host_cpu_baseline.cpp, before anything is built;
@@ -98,33 +110,12 @@ for tool in "$nodtool" "$translator" "$cmake_bin" "$ninja_bin"; do
 done
 
 mkdir -p "$support_root" "$products"
-source_bundle_version="$workspace_source/.bundle-version"
-workspace_bundle_version="$workspace/.bundle-version"
-needs_workspace_refresh=0
-if [[ ! -f "$workspace/projects/mkwii/recomp.yml" ]]; then
-    needs_workspace_refresh=1
-elif [[ -f "$source_bundle_version" ]] && [[ ! -f "$workspace_bundle_version" || "$(<"$source_bundle_version")" != "$(<"$workspace_bundle_version")" ]]; then
-    needs_workspace_refresh=1
-fi
-
-if (( needs_workspace_refresh )); then
-    printf 'Preparing the local build workspace...\n'
-    if [[ ! -d "$workspace" ]]; then
-        /usr/bin/ditto "$workspace_source" "$workspace"
-    else
-        # Refresh only packaged source inputs. Assets and the staged Retro
-        # Rewind package belong to the user and stay in place; unchanged files
-        # keep their timestamps so the incremental native build survives.
-        # shellcheck source=../build-cache.sh
-        source "$workspace_source/Launcher/build-cache.sh"
-        mkw_sync_tree "$workspace_source" "$workspace" aurora-main projects runtime translator Launcher
-        /usr/bin/ditto "$source_bundle_version" "$workspace_bundle_version"
-    fi
-fi
+# shellcheck source=../build-cache.sh
+source "$workspace_source/Launcher/build-cache.sh"
+mkw_lock_disc_assets "$workspace/Assets"
+"$resources/sync-workspace.command" "$workspace_source" "$workspace"
 
 # The extracted disc decides the release, and with it the region's Retro-WFC payload.
-# shellcheck source=../build-cache.sh
-source "$workspace/Launcher/build-cache.sh"
 "$workspace/Launcher/macos/extract-disc.command" --workspace "$workspace" --game "$game" \
     --assets-dir "$workspace/Assets" --nodtool "$nodtool"
 project=$(mkw_resolve_project "$workspace" "$workspace/Assets") || fail 'the extracted game cannot be built'
