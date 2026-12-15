@@ -186,6 +186,16 @@ int32_t CommitNow(const Request& request) noexcept {
 
 std::shared_ptr<Pending> CommitAsync(Request request) {
     auto pending = std::make_shared<Pending>();
+    // A handle that only read has nothing to flush or publish: closing it is just fclose, so it
+    // completes here, as IOS would. Sent to the worker, its callback could miss the pump that was
+    // meant to run it: SC's SYSCONF read (open, read, close, then "loaded") was still waiting on
+    // the worker when OSInit's SCCheckStatus looked, so the game booted with the default country
+    // and showed Europe online (0.5.1, 2026-12-15).
+    if (!request.writable && request.commitPath.empty()) {
+        pending->result = CommitNow(request);
+        pending->done.store(true, std::memory_order_release);
+        return pending;
+    }
     if (!StartWorker()) {
         pending->result = CommitNow(request);
         pending->done.store(true, std::memory_order_release);
