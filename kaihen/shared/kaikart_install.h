@@ -43,6 +43,8 @@ struct Release {
     std::string version;
     std::string download_base;  // https://github.com/<repo>/releases/download/<tag>
 };
+// True when an error from a download is the server's own (an HTTP 5xx answer), not the connection.
+bool ServerTrouble(const std::string& error);
 bool VersionNewer(const std::string& a, const std::string& b);
 // The Retro Rewind version in a folder (its version.txt), or empty.
 std::string RetroRewindVersionOnCard(const fs::path& folder);

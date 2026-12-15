@@ -379,8 +379,13 @@ bool CheckForUpdates(PadState& pad) {
     });
     if (!asked) {
         Log("[kaikart] update check: %s\n", error.c_str());
-        DrawError("Updates", "Couldn't check for updates.",
-                  "Please check that the console is connected to the internet, then try again.");
+        if (kaikart::ServerTrouble(error)) {
+            DrawError("Updates", "Couldn't check for updates: GitHub had a problem.",
+                      "It isn't your console. Please try again in a few minutes.");
+        } else {
+            DrawError("Updates", "Couldn't check for updates.",
+                      "Please check that the console is connected to the internet, then try again.");
+        }
         WaitButtons(pad, HidNpadButton_B);
         return false;
     }

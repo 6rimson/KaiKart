@@ -18,6 +18,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <thread>
+#include <chrono>
 
 namespace kaihen_https {
 namespace {
@@ -227,16 +229,21 @@ struct Get::Impl {
 Get::Get() : impl_(std::make_unique<Impl>()) {}
 Get::~Get() = default;
 
-bool Get::Open(const std::string& start_url, uint64_t from, uint64_t to, std::string& error) {
+// One attempt. `transient`: the failure may pass by itself (no connection, a dropped connection, a
+// server error or a server that ignored the range), so trying again can help.
+static bool OpenOnce(Get::Impl& impl, const std::string& start_url, uint64_t from, uint64_t to, std::string& error,
+                     bool& transient) {
+    transient = false;
     std::string url = start_url;
     for (int redirects = 0; redirects < 5; ++redirects) {
-        impl_->Close();
+        impl.Close();
         std::string host, path;
         if (!ParseUrl(url, host, path)) {
             error = "unsupported address " + url;
             return false;
         }
-        if (!impl_->Connect(host, error)) {
+        if (!impl.Connect(host, error)) {
+            transient = true;
             return false;
         }
         std::string request = "GET " + path + " HTTP/1.1\r\nHost: " + host +
@@ -245,7 +252,8 @@ bool Get::Open(const std::string& start_url, uint64_t from, uint64_t to, std::st
             request += "Range: bytes=" + std::to_string(from) + "-" + (to == UINT64_MAX ? "" : std::to_string(to)) + "\r\n";
         }
         request += "\r\n";
-        if (!impl_->WriteAll(request, error)) {
+        if (!impl.WriteAll(request, error)) {
+            transient = true;
             return false;
         }
         // The status line and headers.
@@ -253,9 +261,10 @@ bool Get::Open(const std::string& start_url, uint64_t from, uint64_t to, std::st
         unsigned char buffer[4096];
         size_t end;
         while ((end = head.find("\r\n\r\n")) == std::string::npos) {
-            const int n = impl_->RawRead(buffer, sizeof buffer, error);
+            const int n = impl.RawRead(buffer, sizeof buffer, error);
             if (n <= 0) {
                 if (n == 0) error = "the server closed the connection";
+                transient = true;
                 return false;
             }
             head.append(reinterpret_cast<char*>(buffer), size_t(n));
@@ -264,7 +273,7 @@ bool Get::Open(const std::string& start_url, uint64_t from, uint64_t to, std::st
                 return false;
             }
         }
-        impl_->pending = head.substr(end + 4);
+        impl.pending = head.substr(end + 4);
         const std::string headers = "\r\n" + head.substr(0, end + 2);
         int status = 0;
         if (std::sscanf(head.c_str(), "HTTP/%*s %d", &status) != 1) {
@@ -278,27 +287,39 @@ bool Get::Open(const std::string& start_url, uint64_t from, uint64_t to, std::st
         const bool ranged = from != 0 || to != UINT64_MAX;
         if (status != (ranged ? 206 : 200)) {
             error = "the server answered " + std::to_string(status);
+            // Retro Rewind's server sometimes answers a range with the whole file (200).
+            transient = status >= 500 || status == 408 || status == 429 || (ranged && status == 200);
             return false;
         }
         const std::string encoding = HeaderValue(headers, "transfer-encoding");
-        impl_->chunked = encoding == "chunked";
-        impl_->chunk_left = 0;
-        impl_->chunks_done = false;
-        if (!encoding.empty() && !impl_->chunked) {
+        impl.chunked = encoding == "chunked";
+        impl.chunk_left = 0;
+        impl.chunks_done = false;
+        if (!encoding.empty() && !impl.chunked) {
             error = "the server sent the data in a form this app can't read";
             return false;
         }
         const std::string length = HeaderValue(headers, "content-length");
-        impl_->length = length.empty() ? UINT64_MAX : std::strtoull(length.c_str(), nullptr, 10);
-        impl_->remaining = impl_->length;
+        impl.length = length.empty() ? UINT64_MAX : std::strtoull(length.c_str(), nullptr, 10);
+        impl.remaining = impl.length;
         const std::string range = HeaderValue(headers, "content-range");  // "bytes 0-0/1234"
         const size_t slash = range.rfind('/');
-        impl_->total = slash == std::string::npos || range.compare(slash + 1, 1, "*") == 0
+        impl.total = slash == std::string::npos || range.compare(slash + 1, 1, "*") == 0
                            ? UINT64_MAX : std::strtoull(range.c_str() + slash + 1, nullptr, 10);
         return true;
     }
     error = "too many redirects";
     return false;
+}
+
+bool Get::Open(const std::string& url, uint64_t from, uint64_t to, std::string& error) {
+    // Servers have hiccups (a 504, a dropped connection): try up to four times, 1, 2 and 4 s apart.
+    bool transient = false;
+    for (int attempt = 0;; ++attempt) {
+        if (OpenOnce(*impl_, url, from, to, error, transient)) return true;
+        if (!transient || attempt == 3) return false;
+        std::this_thread::sleep_for(std::chrono::seconds(1 << attempt));
+    }
 }
 
 int64_t Get::Read(void* buffer, size_t size, std::string& error) {

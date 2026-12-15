@@ -64,6 +64,7 @@ void Fail(const std::string& detail, const std::string& advice, const std::strin
 }
 
 constexpr const char* kCheckInternet = "Please check that the console is connected to the internet, then try again.";
+constexpr const char* kServerTrouble = "The server had a problem, not your console. Please try again in a few minutes.";
 
 std::string Sha256(const fs::path& path) {
     FILE* file = std::fopen(path.c_str(), "rb");
@@ -255,14 +256,21 @@ uint32_t Le32(const uint8_t* p) { return uint32_t(p[0] | p[1] << 8 | p[2] << 16 
 
 bool Fetch(const std::string& url, uint64_t from, uint64_t to, std::vector<uint8_t>& out, uint64_t* total,
            std::string& error) {
-    kaihen_https::Get get;
-    if (!get.Open(url, from, to, error)) return false;
-    out.clear();
-    std::vector<uint8_t> buffer(65536);
-    int64_t n;
-    while ((n = get.Read(buffer.data(), buffer.size(), error)) > 0) out.insert(out.end(), buffer.data(), buffer.data() + n);
-    if (total) *total = get.Total();
-    return n == 0;
+    for (int attempt = 0;; ++attempt) {
+        kaihen_https::Get get;
+        if (!get.Open(url, from, to, error)) return false;
+        out.clear();
+        std::vector<uint8_t> buffer(65536);
+        int64_t n;
+        while ((n = get.Read(buffer.data(), buffer.size(), error)) > 0) out.insert(out.end(), buffer.data(), buffer.data() + n);
+        if (n == 0) {
+            if (total) *total = get.Total();
+            return true;
+        }
+        // The body broke off: these are small, so fetch it again.
+        if (attempt == 2) return false;
+        std::this_thread::sleep_for(std::chrono::seconds(1 + attempt));
+    }
 }
 
 // The zip's directory: where each RetroRewind6 entry is, and where their run ends.
@@ -434,7 +442,11 @@ bool DownloadRetroRewind(const fs::path& folder) {
     uint64_t run_end = 0;
     std::string error;
     if (!ReadZipDirectory(url, entries, run_end, error)) {
-        Fail("Couldn't reach Retro Rewind's server.", kCheckInternet, error);
+        if (ServerTrouble(error)) {
+            Fail("Retro Rewind's server had a problem.", kServerTrouble, error);
+        } else {
+            Fail("Couldn't reach Retro Rewind's server.", kCheckInternet, error);
+        }
         return false;
     }
     const fs::path partial = folder.string() + ".partial";
@@ -676,8 +688,16 @@ bool UpdateRetroRewind(const fs::path& folder) {
                 ++failures;
                 continue;
             }
+            // The bar follows the bytes unpacked, not only each finished zip: one zip can be 260 MB.
+            const uint64_t start = entries.front().offset;
+            const double run = double(std::max<uint64_t>(1, run_end - start));
             size_t next = 0;
-            while (next < entries.size() && UnpackEntry(reader, entries[next], folder, error)) ++next;
+            while (next < entries.size() && UnpackEntry(reader, entries[next], folder, error)) {
+                ++next;
+                const uint64_t at = next < entries.size() ? entries[next].offset : run_end;
+                std::lock_guard<std::mutex> lock(g_progress->mutex);
+                g_progress->fraction = float((double(z) + double(at - start) / run) / double(zips.size()));
+            }
             done = next == entries.size();
             if (!done) ++failures;
         }
@@ -699,6 +719,12 @@ bool UpdateRetroRewind(const fs::path& folder) {
 // --- KaiKart's own releases --------------------------------------------------------------------------
 
 bool VersionNewer(const std::string& a, const std::string& b) { return VersionParts(a) > VersionParts(b); }
+
+bool ServerTrouble(const std::string& error) {
+    // kaihen_https: "the server answered N" for an HTTP status; anything else is the connection.
+    const std::string prefix = "the server answered ";
+    return error.compare(0, prefix.size(), prefix) == 0 && std::atoi(error.c_str() + prefix.size()) >= 500;
+}
 
 std::string RetroRewindVersionOnCard(const fs::path& folder) { return CardRetroRewindVersion(folder); }
 
@@ -813,7 +839,11 @@ bool DownloadChecked(const std::string& url, const std::string& sums_url, const 
     SetStep("Downloading " + file_name);
     std::string sums, expected, error;
     if (!FetchString(sums_url, sums, error)) {
-        Fail("Couldn't reach GitHub.", kCheckInternet, error);
+        if (ServerTrouble(error)) {
+            Fail("GitHub had a problem.", kServerTrouble, error);
+        } else {
+            Fail("Couldn't reach GitHub.", kCheckInternet, error);
+        }
         return false;
     }
     for (const auto& line : Lines(sums)) {
@@ -835,7 +865,7 @@ bool DownloadChecked(const std::string& url, const std::string& sums_url, const 
         if (out) std::fclose(out);
         std::remove(partial.c_str());
         if (out) {
-            Fail("Couldn't download " + file_name + ".", kCheckInternet, error);
+            Fail("Couldn't download " + file_name + ".", ServerTrouble(error) ? kServerTrouble : kCheckInternet, error);
         } else {
             Fail("Couldn't write to the microSD card.", "Please check that it has room, then try again.");
         }

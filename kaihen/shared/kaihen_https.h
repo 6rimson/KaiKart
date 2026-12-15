@@ -21,6 +21,8 @@ public:
 
     // Requests `url` (https only), from byte `from` to byte `to` inclusive (to == UINT64_MAX: to the
     // end). False with `error` set when it fails or the server answers with anything but the data.
+    // Failures that may pass by themselves (connection, 5xx, a 200 to a range) are tried again
+    // quietly, up to four times in about 7 s.
     bool Open(const std::string& url, uint64_t from, uint64_t to, std::string& error);
     // Reads up to `size` bytes of the body: the count, 0 at its end, or -1 with `error` set.
     int64_t Read(void* buffer, size_t size, std::string& error);
@@ -29,8 +31,9 @@ public:
     // For a range: the whole object's size (Content-Range), or UINT64_MAX when the server didn't say.
     uint64_t Total() const;
 
-private:
     struct Impl;
+
+private:
     std::unique_ptr<Impl> impl_;
 };
 
