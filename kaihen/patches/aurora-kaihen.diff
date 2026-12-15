@@ -87,7 +87,7 @@ index 1041b4c..1910780 100644
  
  #ifdef __cplusplus
 diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 14aee7e..e941ce3 100644
+index 14aee7e..9c736b3 100644
 --- a/lib/aurora.cpp
 +++ b/lib/aurora.cpp
 @@ -541,10 +541,18 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
@@ -110,7 +110,25 @@ index 14aee7e..e941ce3 100644
                    displayCopy = std::move(displayCopy), schedule,
                    imguiDrawData = std::move(imguiDrawData)](
                       wgpu::CommandEncoder& encoder, std::vector<gfx::AfterSubmitCallback> afterSubmitCallbacks,
-@@ -591,7 +599,14 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+@@ -563,7 +571,16 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+                              bool reportNativeReady, uint64_t contentNanos) {
+       lastPresentCallNanos = 0;
+       show = show && !headless;
+-      if (show && blockingPresent) {
++#if defined(HBX_SWITCH2)
++      // The console's mailbox swapchain: the scene goes to the GPU before the surface is acquired, so
++      // only the blit waits for a free image. With the whole frame behind the acquire, a frame that
++      // waited for a retrace finished in the same retrace as the next one, which replaced it on screen:
++      // 30 FPS shown while 60 were made, at 4x on heavy tracks (2026-12-14). VSync fixed it, with lag.
++      const bool splitScene = show;
++#else
++      const bool splitScene = show && blockingPresent;
++#endif
++      if (splitScene) {
+         const wgpu::CommandBufferDescriptor sceneDescriptor{.label = "Scene command buffer"};
+         const auto sceneCommands = encoder.Finish(&sceneDescriptor);
+         g_queue.Submit(1, &sceneCommands);
+@@ -591,7 +608,14 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
            acquireStartNanos = acquireStart;
            surfaceStatus = surfaceTexture.status;
  
@@ -125,7 +143,7 @@ index 14aee7e..e941ce3 100644
              currentTexture = std::move(surfaceTexture.texture);
              currentView = currentTexture.CreateView();
            }
-@@ -685,12 +700,26 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
+@@ -685,12 +709,26 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
        if (finalPresent) {
          webgpu::gpu_prof::frame_end(encoder);
        }
@@ -152,7 +170,7 @@ index 14aee7e..e941ce3 100644
  
        if (g_metalfxPendingOutput) {
          if (!g_metalfxPendingOutput->end_output()) metalfx_failed(g_metalfxPendingOutput->error());
-@@ -907,6 +936,18 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
+@@ -907,6 +945,18 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
  
  void aurora_shutdown() { aurora::shutdown(); }
  

@@ -728,6 +728,33 @@ void OnFramePresented(const FrameTiming& timing) noexcept {
                 ms(g_phases[0]), ms(g_phases[1]), ms(g_phases[2]), (gpuWait - lastGpuWait) / 1000.0 / kWindow,
                 (render - lastRender) / 1000.0 / kWindow, frames ? (done - lastDone) / 1000.0 / frames : 0.0,
                 static_cast<unsigned long long>(frames));
+        {
+            // Present spacing: on a 60 Hz screen each present should come about 16.7 ms after the last.
+            // Pairs (one under 8 ms after another) mean the screen showed only one of the two.
+            static std::array<AuroraPresentSample, 128> presents{};
+            static uint64_t lastPresentNanos = 0;
+            const uint32_t count = aurora_get_present_history(presents.data(), static_cast<uint32_t>(presents.size()));
+            unsigned shown = 0, paired = 0, steady = 0, gaps = 0;
+            double waitMs = 0;
+            for (uint32_t i = 0; i < count; ++i) {
+                const auto& present = presents[i];
+                if (present.presentedAtNanos <= lastPresentNanos) {
+                    continue;
+                }
+                lastPresentNanos = present.presentedAtNanos;
+                ++shown;
+                waitMs += present.waitMs;
+                if (present.intervalMs < 8.0f) {
+                    ++paired;
+                } else if (present.intervalMs <= 25.0f) {
+                    ++steady;
+                } else {
+                    ++gaps;
+                }
+            }
+            RT_LOGF("perf", "presents %u: paired %u, steady %u, gaps %u, present wait %.1f ms\n", shown, paired,
+                    steady, gaps, shown ? waitMs / shown : 0.0);
+        }
         static uint64_t lastDrain = 0, lastDrainCount = 0;
         const uint64_t drain = aurora_hbx_drain_us.load(), drainCount = aurora_hbx_drain_count.load();
         RT_LOGF("perf", "game thread waiting on GX FIFO %.1f ms/frame over %.1f waits/frame\n",
