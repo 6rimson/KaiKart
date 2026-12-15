@@ -46,9 +46,9 @@ branch.
 Replace: Replace deletes your existing folder, saves included.
 
 The first start of each game sets it up. It downloads the game build, sets up your disc, and, for
-Retro Rewind, downloads Retro Rewind (about 2 GB). It takes about 10 minutes, mostly for the card.
-Keep the console on and the card in. After that, games start straight away, and you can delete the
-disc image to free space.
+Retro Rewind, downloads Retro Rewind (about 2 GB). It takes 10-20 minutes, depending on the card
+and the internet connection. Keep the console on and the card in. After that, games start straight
+away, and you can delete the disc image to free space.
 
 Each launch spends about 15-20 seconds on the title screen loading its shaders. Wait there until the
 shader message is gone before racing.
@@ -61,8 +61,8 @@ instead:
 - **The game builds:** download `RetroRewind-<version>.nro` and `WiiCompiled-<version>.nro` from
   the release, rename them `RetroRewind.nro` and `WiiCompiled.nro`, and put them in
   `wiicompiled/apps/`.
-- **Retro Rewind:** copy a `RetroRewind6` folder of the version the release notes name (6.13.5
-  for v0.4.0) to `wiicompiled/RetroRewind/RetroRewind6`. Plain Mario Kart Wii doesn't need it.
+- **Retro Rewind:** copy a `RetroRewind6` folder of the version the release notes name (6.14.0
+  for v0.5.1) to `wiicompiled/RetroRewind/RetroRewind6`. Plain Mario Kart Wii doesn't need it.
 
 KaiKart checks both and skips the downloads. "Check for updates" and online races still need
 internet.
