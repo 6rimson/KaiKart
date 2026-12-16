@@ -201,14 +201,17 @@ static int log_ended_cleanly(const char *path) {
     return strstr(tail, "[kaihen] returning to hbmenu") != NULL || strstr(tail, ": quitting\n") != NULL;
 }
 
+/* 1 when the previous run's log ended cleanly; without a log (nxlink) it's unknown, so 0. */
+static int g_last_run_clean;
+
 static void log_start(void) {
     /* The previous run's log stays as kaihen.prev.log (only the last one), so a problem survives
      * the next launch. A run that didn't end cleanly (a crash, or closed from the HOME Menu) is kept
      * as kaihen.crash.log instead, until the next such run, so two more launches don't lose it.
      * The card's file system won't rename over a file, so the old one goes first. */
-    const char *keep = log_ended_cleanly(KAIHEN_ROOT "/UserData/Logs/kaihen.log")
-                           ? KAIHEN_ROOT "/UserData/Logs/kaihen.prev.log"
-                           : KAIHEN_ROOT "/UserData/Logs/kaihen.crash.log";
+    g_last_run_clean = log_ended_cleanly(KAIHEN_ROOT "/UserData/Logs/kaihen.log");
+    const char *keep = g_last_run_clean ? KAIHEN_ROOT "/UserData/Logs/kaihen.prev.log"
+                                        : KAIHEN_ROOT "/UserData/Logs/kaihen.crash.log";
     remove(keep);
     rename(KAIHEN_ROOT "/UserData/Logs/kaihen.log", keep);
     g_log_fd = open(KAIHEN_ROOT "/UserData/Logs/kaihen.log", O_WRONLY | O_CREAT | O_TRUNC, 0666);
@@ -731,6 +734,12 @@ void userAppInit(void) {
     if (g_log_fd >= 0 && getenv("KAIHEN_LOG_TIMES") && strcmp(getenv("KAIHEN_LOG_TIMES"), "1") == 0) {
         fprintf(stderr, "[kaihen] log: each line starts with the seconds since the game started (KAIHEN_LOG_TIMES=1)\n");
         g_log_times = 1;
+    }
+    /* aurora checks the shader cache (dawn_cache.db) for damage only after a run that didn't end
+     * cleanly: the check reads all of it, 7 s of every launch on the card. settings.env wins. */
+    if (!g_last_run_clean) {
+        setenv("KAIHEN_SHADER_CACHE_CHECK", "1", 0);
+        fprintf(stderr, "[kaihen] the last run didn't end cleanly, so the shader cache gets checked\n");
     }
     extra_clocks_set();
     sqlite_setup();
