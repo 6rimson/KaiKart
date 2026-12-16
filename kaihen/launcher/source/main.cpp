@@ -487,7 +487,8 @@ bool Prepare(const Game& game, PadState& pad, std::string& message) {
         message = "kaiHEN's loader didn't accept the game.";
         return false;
     }
-    Log("[kaikart] starting %s\n", game.path);
+    Log("[kaikart] starting %s, %llu ms after the console started\n", game.path,
+        (unsigned long long)(armTicksToNs(armGetSystemTick()) / 1000000));
     return true;
 }
 
@@ -592,7 +593,7 @@ int main(int argc, char** argv) {
     }
     ui::Exit();
     socketExit();
-    Log("[kaikart] exit\n");
+    Log("[kaikart] exit, %llu ms after the console started\n", (unsigned long long)(armTicksToNs(armGetSystemTick()) / 1000000));
     if (g_log) std::fclose(g_log);
     return 0;
 }

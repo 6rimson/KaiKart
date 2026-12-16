@@ -81,9 +81,14 @@ void kaihen_log_flush(void) {
         log_drain();
 }
 
-static ssize_t ring_write(struct _reent *r, void *fd, const char *data, size_t length) {
-    (void)r, (void)fd;
-    mutexLock(&g_ring_lock);
+/* KAIHEN_LOG_TIMES=1 in settings.env: each line starts with the seconds since the game started
+ * (userAppInit), for finding what makes a launch slow. */
+static volatile int g_log_times;
+static int g_log_line_start = 1;
+static u64 g_start_tick;
+
+/* Copies into the ring; the caller holds g_ring_lock. */
+static void ring_put(const char *data, size_t length) {
     const size_t room = sizeof g_ring - (g_ring_head - g_ring_tail);
     const size_t n = length < room ? length : room;
     for (size_t done = 0; done < n;) {
@@ -96,6 +101,31 @@ static ssize_t ring_write(struct _reent *r, void *fd, const char *data, size_t l
     }
     g_ring_head += n;
     g_ring_dropped += length - n;
+}
+
+static ssize_t ring_write(struct _reent *r, void *fd, const char *data, size_t length) {
+    (void)r, (void)fd;
+    mutexLock(&g_ring_lock);
+    if (!g_log_times) {
+        ring_put(data, length);
+    } else {
+        for (size_t at = 0; at < length;) {
+            if (g_log_line_start) {
+                const u64 ms = armTicksToNs(armGetSystemTick() - g_start_tick) / 1000000;
+                char stamp[24];
+                const int n = snprintf(stamp, sizeof stamp, "%llu.%03llu ", (unsigned long long)(ms / 1000),
+                                       (unsigned long long)(ms % 1000));
+                ring_put(stamp, (size_t)n);
+                g_log_line_start = 0;
+            }
+            const char *newline = memchr(data + at, '\n', length - at);
+            const size_t end = newline ? (size_t)(newline - data) + 1 : length;
+            ring_put(data + at, end - at);
+            if (newline)
+                g_log_line_start = 1;
+            at = end;
+        }
+    }
     mutexUnlock(&g_ring_lock);
     if (g_log_sync)
         log_drain();
@@ -675,6 +705,7 @@ static void card_setup(void) {
 static void count_session_games(void);
 
 void userAppInit(void) {
+    g_start_tick = armGetSystemTick();
     copy_thread_pointer();
     cores_start();
     card_setup();
@@ -696,6 +727,10 @@ void userAppInit(void) {
     if (g_log_fd >= 0 && getenv("KAIHEN_LOG_SYNC") && strcmp(getenv("KAIHEN_LOG_SYNC"), "1") == 0) {
         g_log_sync = 1;
         fprintf(stderr, "[kaihen] log: each line written to the card at once (KAIHEN_LOG_SYNC=1)\n");
+    }
+    if (g_log_fd >= 0 && getenv("KAIHEN_LOG_TIMES") && strcmp(getenv("KAIHEN_LOG_TIMES"), "1") == 0) {
+        fprintf(stderr, "[kaihen] log: each line starts with the seconds since the game started (KAIHEN_LOG_TIMES=1)\n");
+        g_log_times = 1;
     }
     extra_clocks_set();
     sqlite_setup();
@@ -720,6 +755,8 @@ void userAppInit(void) {
         threadStart(&g_watchdog);
     fprintf(stderr, "[kaihen] %s %s started, nxlink %s; game thread on core %d of mask %lx; hold + and - to quit\n",
             KAIHEN_PRODUCT_NAME, KAIHEN_APP_VERSION, g_nxlink >= 0 ? "on" : "off", g_game_core, (unsigned long)g_cores);
+    fprintf(stderr, "[kaihen] game started %llu ms after the console started\n",
+            (unsigned long long)(armTicksToNs(g_start_tick) / 1000000));
     if (g_games_before)
         fprintf(stderr, "[kaihen] game %d in this kaiHEN session\n", g_games_before + 1);
     log_resources("launch");
