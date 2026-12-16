@@ -360,7 +360,7 @@ new file mode 100644
 index 000000000..e68df45fa
 --- /dev/null
 +++ sdl3/src/joystick/kaihen/SDL_kaihenjoystick.c
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,386 @@
 +/*
 +  SDL joystick driver for kaiHEN (Switch 2 homebrew on libounce).
 +
@@ -398,6 +398,12 @@ index 000000000..e68df45fa
 +typedef struct {
 +    PadState pad;
 +    SDL_JoystickID instance;  /* 0 while the slot has no controller */
++    /* The vibration motors of the controller this slot last rumbled with, made again when the
++       slot's controller changes (handheld, a pair of Joy-Cons, one Joy-Con, a Pro Controller). */
++    HidVibrationDeviceHandle vibration[2];
++    HidNpadIdType vibration_id;
++    u32 vibration_style;
++    s32 vibration_count;  /* 0 until made */
 +} KJ_Slot;
 +
 +static KJ_Slot kj_slots[KJ_SLOTS];
@@ -506,10 +512,91 @@ index 000000000..e68df45fa
 +    joystick->nbuttons = KJ_BUTTONS;
 +    joystick->naxes = 4;
 +    joystick->nhats = 1;
++    SDL_SetBooleanProperty(SDL_GetJoystickProperties(joystick), SDL_PROP_JOYSTICK_CAP_RUMBLE_BOOLEAN, true);
 +    return true;
 +}
 +
-+static bool KJ_Rumble(SDL_Joystick *joystick, Uint16 low, Uint16 high) { return SDL_Unsupported(); }
++/* Rumble: the game's motor on and off (PADControlMotor, also behind WPADControlMotor) reaches here
++   through aurora's SDL_RumbleGamepad, and drives the motors of the controller the player holds:
++   both Joy-Cons in handheld or as a pair, one sideways Joy-Con, or a Pro Controller. The signal is
++   the one SDL sends the same controllers on a PC (SDL_hidapi_switch.c) and DriftDroid sent: both
++   bands at about 150 Hz, which gives it its depth; a 320 Hz high band feels thin.
++
++   Strength: when the game turns the motor on (aurora's default request, half), each band runs at
++   20% of the motor's full strength. The two bands share the frequency and add up, so aurora's
++   half (each band at 50%) shook nearly at full strength; 20% was chosen on the console. */
++#define KJ_RUMBLE_SCALE (0.20f * 65535.0f / 32767.0f)  /* aurora's 32767 of 65535 -> 20% */
++
++static bool KJ_Rumble(SDL_Joystick *joystick, Uint16 low, Uint16 high)
++{
++    static const struct {
++        u32 style;
++        s32 count;
++    } styles[] = {
++        { HidNpadStyleTag_NpadFullKey, 2 }, { HidNpadStyleTag_NpadHandheld, 2 },
++        { HidNpadStyleTag_NpadJoyDual, 2 }, { HidNpadStyleTag_NpadJoyLeft, 1 },
++        { HidNpadStyleTag_NpadJoyRight, 1 },
++    };
++    const int slot = (int)(uintptr_t)joystick->hwdata - 1;
++    KJ_Slot *s;
++    HidNpadIdType id;
++    u32 style_set, style = 0;
++    s32 count = 0;
++    HidVibrationValue values[2];
++    size_t i;
++    if (slot < 0 || slot >= KJ_SLOTS) {
++        return SDL_Unsupported();
++    }
++    s = &kj_slots[slot];
++    id = (HidNpadIdType)(HidNpadIdType_No1 + slot);
++    if (slot == 0 && (padGetStyleSet(&s->pad) & HidNpadStyleTag_NpadHandheld) != 0) {
++        id = HidNpadIdType_Handheld;
++    }
++    style_set = hidGetNpadStyleSet(id);
++    for (i = 0; i < SDL_arraysize(styles); i++) {
++        if ((style_set & styles[i].style) != 0) {
++            style = styles[i].style;
++            count = styles[i].count;
++            break;
++        }
++    }
++    if (style == 0) {
++        return SDL_SetError("kaiHEN: player %d has no controller to rumble", slot + 1);
++    }
++    if (s->vibration_count == 0 || s->vibration_id != id || s->vibration_style != style) {
++        const Result rc = hidInitializeVibrationDevices(s->vibration, count, id, (HidNpadStyleTag)style);
++        SDL_Log("[kaihen] player %d rumble: controller slot %d, style %#x, %d motor(s): %s (0x%x)",
++                slot + 1, (int)id, (unsigned)style, (int)count, R_SUCCEEDED(rc) ? "ok" : "failed",
++                (unsigned)rc);
++        if (R_FAILED(rc)) {
++            s->vibration_count = 0;
++            return SDL_SetError("kaiHEN: hidInitializeVibrationDevices failed (0x%x)", (unsigned)rc);
++        }
++        s->vibration_id = id;
++        s->vibration_style = style;
++        s->vibration_count = count;
++    }
++    for (i = 0; i < SDL_arraysize(values); i++) {
++        values[i].amp_low = SDL_min((float)low / 65535.0f * KJ_RUMBLE_SCALE, 1.0f);
++        values[i].freq_low = 150.0f;
++        values[i].amp_high = SDL_min((float)high / 65535.0f * KJ_RUMBLE_SCALE, 1.0f);
++        values[i].freq_high = 150.0f;
++    }
++    {
++        const Result rc = hidSendVibrationValues(s->vibration, values, s->vibration_count);
++        if (R_FAILED(rc)) {
++            static bool logged = false;
++            if (!logged) {
++                logged = true;
++                SDL_Log("[kaihen] player %d rumble: hidSendVibrationValues failed (0x%x)", slot + 1,
++                        (unsigned)rc);
++            }
++            s->vibration_count = 0;  /* make them again next time */
++            return SDL_SetError("kaiHEN: hidSendVibrationValues failed (0x%x)", (unsigned)rc);
++        }
++    }
++    return true;
++}
 +static bool KJ_RumbleTriggers(SDL_Joystick *joystick, Uint16 l, Uint16 r) { return SDL_Unsupported(); }
 +static bool KJ_SetLED(SDL_Joystick *joystick, Uint8 r, Uint8 g, Uint8 b) { return SDL_Unsupported(); }
 +static bool KJ_SendEffect(SDL_Joystick *joystick, const void *data, int size) { return SDL_Unsupported(); }
