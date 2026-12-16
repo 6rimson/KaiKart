@@ -1,6 +1,8 @@
 
 #include "nand_commit.h"
 
+#include "host_file.h"
+
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -36,7 +38,8 @@ bool RemoveFile(const std::filesystem::path& path) {
 
 
 // Replace `targetPath` with `tempPath` in one step. Either the old or the new contents
-// survive a crash; there is no window where the target is truncated or partial.
+// survive a crash; there is no window where the target is truncated or partial. (Except on the
+// Switch 2 card, which can't rename over a file: see RuntimeHostFile::RenameReplacing.)
 bool AtomicReplaceHostFile(const char* who, const std::filesystem::path& tempPath,
                            const std::filesystem::path& targetPath) {
 #ifdef _WIN32
@@ -50,7 +53,7 @@ bool AtomicReplaceHostFile(const char* who, const std::filesystem::path& tempPat
     return false;
 #else
     std::error_code ec;
-    std::filesystem::rename(tempPath, targetPath, ec);
+    RuntimeHostFile::RenameReplacing(tempPath, targetPath, ec);
     if (ec) {
         LogNandError(who, "ERROR: rename('%s' -> '%s') failed",
                 HostPathText(tempPath).c_str(), HostPathText(targetPath).c_str());

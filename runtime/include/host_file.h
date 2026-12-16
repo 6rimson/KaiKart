@@ -38,6 +38,22 @@ inline FILE* Open(const std::filesystem::path& path, const char* mode) {
 #endif
 }
 
+// Moves `from` to `to`, replacing a file already there. The Switch 2 card's file system won't
+// rename over an existing file, so there the old one is removed first; a crash between the two
+// steps leaves the new contents only in `from`.
+inline void RenameReplacing(const std::filesystem::path& from, const std::filesystem::path& to,
+                            std::error_code& ec) {
+    std::filesystem::rename(from, to, ec);
+#ifdef HBX_SWITCH2
+    if (ec) {
+        std::error_code ignored;
+        if (std::filesystem::is_regular_file(to, ignored) && std::filesystem::remove(to, ignored)) {
+            std::filesystem::rename(from, to, ec);
+        }
+    }
+#endif
+}
+
 struct FileOperations {
     static size_t Write(FILE* file, const char* data, size_t size) {
         return std::fwrite(data, 1, size, file);
@@ -81,7 +97,11 @@ struct FileOperations {
         }
         return MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
 #else
-        if (replace) return ::rename(temporary.c_str(), target.c_str()) == 0;
+        if (replace) {
+            std::error_code ec;
+            RenameReplacing(temporary, target, ec);
+            return !ec;
+        }
         return ::link(temporary.c_str(), target.c_str()) == 0;
 #endif
     }
@@ -169,7 +189,7 @@ inline bool WriteAtomically(const std::filesystem::path& path, std::string_view 
         const DWORD protection = (control & SE_DACL_PROTECTED) ? PROTECTED_DACL_SECURITY_INFORMATION : UNPROTECTED_DACL_SECURITY_INFORMATION;
         if (!SetFileSecurityW(temporary.path.c_str(), DACL_SECURITY_INFORMATION | protection, security.data())) return false;
     }
-#else
+#elif !defined(HBX_SWITCH2) // the card has no permissions, and its fchmod fails
     if (existed && ::fchmod(fileno(temporary.file), existing.st_mode & 07777) != 0) return false;
 #endif
     size_t offset = 0;
@@ -178,7 +198,7 @@ inline bool WriteAtomically(const std::filesystem::path& path, std::string_view 
         if (written == 0 || written > contents.size() - offset || std::ferror(temporary.file)) return false;
         offset += written;
     }
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(HBX_SWITCH2)
     if (existed && ::fchmod(fileno(temporary.file), existing.st_mode & 07777) != 0) return false;
 #endif
     if (!Operations::Flush(temporary.file)) return false;
@@ -189,12 +209,14 @@ inline bool WriteAtomically(const std::filesystem::path& path, std::string_view 
 #ifndef _WIN32
     if (!replace && ::unlink(temporary.path.c_str()) != 0) return false;
     temporary.path.clear();
+#ifndef HBX_SWITCH2 // the card's file system can't open a directory as a file
     // Sync the directory after publishing the complete file.
     const int directory = ::open(target.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (directory < 0) return false;
     const bool synced = ::fsync(directory) == 0;
     const bool closed = ::close(directory) == 0;
     if (!synced || !closed) return false;
+#endif
 #else
     temporary.path.clear();
 #endif

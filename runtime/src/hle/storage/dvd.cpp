@@ -1021,11 +1021,15 @@ static void Save(const std::string& key, size_t vanillaEntryCount, const std::ve
         written = static_cast<bool>(out);
     }
     if (written) {
-        fs::rename(partial, path, ec);
+        RuntimeHostFile::RenameReplacing(partial, path, ec);
     }
     if (!written || ec) {
+        RT_LOG(RT_TAG_DVD) << "disc index: could not save it for next time, so the next launch scans again"
+                  << std::endl;
         fs::remove(partial, ec);
+        return;
     }
+    RT_LOG(RT_TAG_DVD) << "disc index: saved for next time" << std::endl;
 }
 
 }  // namespace DvdIndexCache
