@@ -286,11 +286,33 @@ int32_t HandleIpTopIoctl(uint32_t cmd, uint32_t inBuf, uint32_t inLen, uint32_t 
         if (!inBuf || inLen < 0x10) return -SO_EINVAL;
         WiiSocket* s = GetWiiSocket(Memory::Read32(inBuf));
         if (!s) return -SO_EBADF;
-        const int level = MapSockOptLevel(Memory::Read32(inBuf + 4));
-        const int optname = MapSockOptName(Memory::Read32(inBuf + 8));
+        const uint32_t guestLevel = Memory::Read32(inBuf + 4);
+        const uint32_t guestName = Memory::Read32(inBuf + 8);
         const uint32_t optLen = std::min<uint32_t>(Memory::Read32(inBuf + 0x0C), inLen - 0x10);
-        const char* optVal = reinterpret_cast<const char*>(Memory::GetPointer(inBuf + 0x10, optLen));
-        return SocketResult(setsockopt(s->native, level, optname, optVal, static_cast<int>(optLen)), false);
+        // IOS-only TCP options (Dolphin ignores them too): accept and do nothing.
+        if (guestLevel == 6 && guestName == 0x2005) {
+            return 0;
+        }
+        const int level = MapSockOptLevel(guestLevel);
+        const int optname = (guestLevel == 6 && guestName == 0x2001) ? TCP_NODELAY : MapSockOptName(guestName);
+        // Option values are guest memory, so big-endian: swap each 32-bit word (ints, and
+        // the two ints of SO_LINGER) to host order. Other sizes pass through unchanged.
+        std::vector<uint8_t> optVal(optLen);
+        for (uint32_t i = 0; i < optLen; ++i) {
+            optVal[i] = Memory::Read8(inBuf + 0x10 + i);
+        }
+        if (optLen % 4 == 0) {
+            for (uint32_t i = 0; i < optLen; i += 4) {
+                const uint32_t word = Memory::Read32(inBuf + 0x10 + i);
+                std::memcpy(optVal.data() + i, &word, 4);
+            }
+        }
+        const int ret = setsockopt(s->native, level, optname, reinterpret_cast<const char*>(optVal.data()), static_cast<int>(optLen));
+        if (ret != 0 && level == SOL_SOCKET && (optname == SO_SNDBUF || optname == SO_RCVBUF)) {
+            // IOS accepts any buffer size; the host may cap it. Keep its default rather than fail the guest.
+            return 0;
+        }
+        return SocketResult(ret, false);
     }
     case IOCTL_SO_LISTEN: {
         if (!inBuf || inLen < 8) return -SO_EINVAL;
