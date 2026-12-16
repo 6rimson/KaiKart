@@ -141,6 +141,9 @@ struct WiiSocket {
     int32_t lastLoggedSendError = 0;
     int32_t lastLoggedRecvError = 0;
     bool nativeNonblocking = true;
+    // KAIHEN_NET_LOG: where the guest last tried to connect, and the result last logged for it.
+    sockaddr_in traceAddr{};
+    int32_t traceConnectResult = 1;
 };
 
 extern std::array<WiiSocket, kWiiSocketMax> g_sockets;
@@ -208,6 +211,13 @@ std::optional<DeviceKind> GetDeviceKind(uint32_t fd);
 // Routine per-packet traffic must not be reported here. Host error codes are
 // captured before the call, because std::fprintf may clobber errno.
 void NetFail(const char* format, ...);
+// KAIHEN_NET_LOG=1 (settings.env): logs each TCP connect and close, DNS lookups, socket and SSL
+// calls, and the text of the messages to and from Retro WFC's friend server (gpcm, port 29900),
+// with login secrets masked. Off by default.
+bool NetTraceEnabled();
+void NetTraceConnect(uint32_t fd, WiiSocket& socket, const sockaddr_in& addr, int32_t result);
+void NetTraceData(const char* direction, uint32_t fd, const WiiSocket& socket, const void* data, int32_t result);
+void NetTraceClose(uint32_t fd, const WiiSocket& socket);
 bool EnsureSocketRuntime();
 int NativeLastError();
 int32_t TranslateSocketError(int err, bool isReadWrite = true);

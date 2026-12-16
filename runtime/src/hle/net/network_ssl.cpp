@@ -872,7 +872,22 @@ void ClearSslSessionsForSocket(uint32_t fd) {
     }
 }
 
+static int32_t HandleSslIoctlvUntraced(uint32_t cmd, const std::vector<IoVector>& in, const std::vector<IoVector>& out);
+
+// KAIHEN_NET_LOG: every SSL request with the value the guest gets back.
 int32_t HandleSslIoctlv(uint32_t cmd, const std::vector<IoVector>& in, const std::vector<IoVector>& out) {
+    const int32_t ret = HandleSslIoctlvUntraced(cmd, in, out);
+    if (NetTraceEnabled() && cmd != IOCTLV_NET_SSL_READ && cmd != IOCTLV_NET_SSL_WRITE) {
+        int32_t sslRet = 0;
+        if (!in.empty() && in[0].address && in[0].size >= 4) sslRet = static_cast<int32_t>(Memory::Read32(in[0].address));
+        std::string host;
+        if (cmd == IOCTLV_NET_SSL_NEW && out.size() > 1) host = ReadGuestString(out[1].address, out[1].size);
+        RT_LOGF(RT_TAG_NET, "ssl cmd 0x%x -> %d, ssl result %d %s", cmd, ret, sslRet, host.c_str());
+    }
+    return ret;
+}
+
+static int32_t HandleSslIoctlvUntraced(uint32_t cmd, const std::vector<IoVector>& in, const std::vector<IoVector>& out) {
 
     switch (cmd) {
     case IOCTLV_NET_SSL_NEW: {

@@ -118,6 +118,88 @@ static bool RemoveDevice(uint32_t fd) {
     return g_devices.erase(static_cast<int32_t>(fd)) != 0;
 }
 
+bool NetTraceEnabled() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("KAIHEN_NET_LOG");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    return enabled;
+}
+
+static std::string NetTracePeer(const sockaddr_in& addr) {
+    char text[32];
+    const uint32_t ip = ntohl(addr.sin_addr.s_addr);
+    std::snprintf(text, sizeof(text), "%u.%u.%u.%u:%u", ip >> 24, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF,
+                  ntohs(addr.sin_port));
+    return text;
+}
+
+static bool NetTraceIsFriendServer(const WiiSocket& socket) {
+    const uint16_t port = ntohs(socket.traceAddr.sin_port);
+    return socket.type == SOCK_STREAM && (port == 29900 || port == 29901);
+}
+
+void NetTraceConnect(uint32_t fd, WiiSocket& socket, const sockaddr_in& addr, int32_t result) {
+    if (!NetTraceEnabled() || socket.type != SOCK_STREAM) return;
+    const bool newPeer = socket.traceAddr.sin_port != addr.sin_port ||
+                         socket.traceAddr.sin_addr.s_addr != addr.sin_addr.s_addr;
+    socket.traceAddr = addr;
+    if (!newPeer && result == socket.traceConnectResult) return;
+    socket.traceConnectResult = result;
+    RT_LOGF(RT_TAG_NET, "fd %u connect %s: %d\n", fd, NetTracePeer(addr).c_str(), result);
+}
+
+void NetTraceData(const char* direction, uint32_t fd, const WiiSocket& socket, const void* data, int32_t result) {
+    if (!NetTraceEnabled() || socket.type != SOCK_STREAM) return;
+    if (result <= 0) {
+        if (result == 0) {
+            RT_LOGF(RT_TAG_NET, "fd %u %s: connection closed by %s\n", fd, direction,
+                    NetTracePeer(socket.traceAddr).c_str());
+        }
+        return;
+    }
+    if (!NetTraceIsFriendServer(socket)) {
+        RT_LOGF(RT_TAG_NET, "fd %u %s %d bytes (%s)\n", fd, direction, result,
+                NetTracePeer(socket.traceAddr).c_str());
+        return;
+    }
+    // GameSpy's text messages: \key\value\...\final\. The values of these keys are secrets.
+    static const char* const kSecret[] = {"authtoken", "response", "challenge", "proof", "lt", "password", "sesskey"};
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    const size_t size = static_cast<size_t>(result);
+    std::string text;
+    text.reserve(std::min<size_t>(size, 1200));
+    bool maskValue = false;
+    size_t at = 0;
+    while (at < size && text.size() < 1200) {
+        if (bytes[at] == '\\') {
+            size_t end = at + 1;
+            while (end < size && bytes[end] != '\\') end++;
+            const std::string field(reinterpret_cast<const char*>(bytes + at + 1), end - at - 1);
+            text += '\\';
+            if (maskValue) {
+                text += "***";
+                maskValue = false;
+            } else {
+                for (char c : field) text += (c >= 0x20 && c < 0x7F) ? c : '.';
+                maskValue = false;
+                for (const char* key : kSecret) maskValue |= field == key;
+            }
+            at = end;
+            continue;
+        }
+        text += (bytes[at] >= 0x20 && bytes[at] < 0x7F) ? static_cast<char>(bytes[at]) : '.';
+        at++;
+    }
+    RT_LOGF(RT_TAG_NET, "fd %u %s %d bytes: %s%s\n", fd, direction, result, text.c_str(),
+            size > 1200 ? " ..." : "");
+}
+
+void NetTraceClose(uint32_t fd, const WiiSocket& socket) {
+    if (!NetTraceEnabled() || socket.type != SOCK_STREAM || !socket.traceAddr.sin_port) return;
+    RT_LOGF(RT_TAG_NET, "fd %u closed by the game (%s)\n", fd, NetTracePeer(socket.traceAddr).c_str());
+}
+
 void NetFail(const char* format, ...) {
     char line[512];
     std::va_list args;

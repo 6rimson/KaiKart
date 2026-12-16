@@ -309,6 +309,10 @@ static DeferredDnsCompletion ResolveDeferredDns(DeferredDnsWork work) {
     completion.result = completion.addresses.empty()
         ? DeferredDnsFailureResult(completion.work.kind)
         : 0;
+    if (NetTraceEnabled()) {
+        RT_LOGF(RT_TAG_NET, "dns %s '%s' -> %zu address(es), result %d", DeferredDnsKindName(completion.work.kind),
+                completion.work.node.c_str(), completion.addresses.size(), completion.result);
+    }
     return completion;
 }
 
@@ -1187,6 +1191,7 @@ bool Network_HLE_ProcessCompletions(CpuContext* cpu) {
         if (result == 0) {
             if (DeferredConnectSocketIsStillValid(work)) {
                 WiiSocket& socket = g_sockets[work.wiiFd];
+                NetTraceConnect(work.wiiFd, socket, work.peerAddress, 0);
                 socket.peerPort = ntohs(work.peerAddress.sin_port);
                 socket.peerAddr = work.peerAddress;
                 socket.hasPeerAddr = true;

@@ -27,6 +27,7 @@ int32_t DeleteWiiSocket(uint32_t fd) {
     if (!s) {
         return -SO_EBADF;
     }
+    NetTraceClose(fd, *s);
     ClearSslSessionsForSocket(fd);
     CloseNativeSocket(s->native);
     *s = {};
@@ -106,6 +107,9 @@ int32_t ReceiveFromNow(uint32_t fd, uint32_t flags, uint32_t dataAddress,
     }
     if (ret > 0) {
         GxGuestWrite::NotifyWrite(dataAddress, static_cast<uint32_t>(ret));
+    }
+    if (ret >= 0) {
+        NetTraceData("recv", fd, *socket, data, ret);
     }
     if (ret >= 0 && fromAddress) {
         WriteWiiSockAddr(fromAddress, from, static_cast<uint32_t>(fromLen));
@@ -206,7 +210,12 @@ int32_t HandleIpTopIoctl(uint32_t cmd, uint32_t inBuf, uint32_t inLen, uint32_t 
         return 0;
     case IOCTL_SO_SOCKET:
         if (!inBuf || inLen < 12) return -SO_EINVAL;
-        return NewWiiSocket(Memory::Read32(inBuf), Memory::Read32(inBuf + 4), Memory::Read32(inBuf + 8));
+    {
+        const uint32_t domain = Memory::Read32(inBuf), type = Memory::Read32(inBuf + 4), proto = Memory::Read32(inBuf + 8);
+        const int32_t fd = NewWiiSocket(domain, type, proto);
+        if (NetTraceEnabled()) RT_LOGF(RT_TAG_NET, "socket(domain %u, type %u, proto %u) -> %d", domain, type, proto, fd);
+        return fd;
+    }
     case IOCTL_SO_CLOSE:
         if (!inBuf || inLen < 4) return -SO_EINVAL;
         return DeleteWiiSocket(Memory::Read32(inBuf));
@@ -231,6 +240,9 @@ int32_t HandleIpTopIoctl(uint32_t cmd, uint32_t inBuf, uint32_t inLen, uint32_t 
             result = SocketErrorResult(NormalizeConnectError(NativeLastError()), false);
         } else {
             result = SocketResult(ret, false);
+        }
+        if (cmd == IOCTL_SO_CONNECT) {
+            NetTraceConnect(requestFd, *s, addr, result);
         }
         if (cmd == IOCTL_SO_CONNECT && result == 0) {
             s->peerPort = ntohs(addr.sin_port);
@@ -278,6 +290,7 @@ int32_t HandleIpTopIoctl(uint32_t cmd, uint32_t inBuf, uint32_t inLen, uint32_t 
         int value = 0;
         socklen_t valueLen = sizeof(value);
         const int ret = getsockopt(s->native, level, optname, reinterpret_cast<char*>(&value), &valueLen);
+        if (ret != 0 && NetTraceEnabled()) RT_LOGF(RT_TAG_NET, "getsockopt(opt 0x%x) failed", Memory::Read32(outBuf + 8));
         Memory::Write32(outBuf + 0x0C, static_cast<uint32_t>(valueLen));
         Memory::Write32(outBuf + 0x10, static_cast<uint32_t>(value));
         return SocketResult(ret, false);
@@ -310,7 +323,11 @@ int32_t HandleIpTopIoctl(uint32_t cmd, uint32_t inBuf, uint32_t inLen, uint32_t 
         const int ret = setsockopt(s->native, level, optname, reinterpret_cast<const char*>(optVal.data()), static_cast<int>(optLen));
         if (ret != 0 && level == SOL_SOCKET && (optname == SO_SNDBUF || optname == SO_RCVBUF)) {
             // IOS accepts any buffer size; the host may cap it. Keep its default rather than fail the guest.
+            if (NetTraceEnabled()) RT_LOGF(RT_TAG_NET, "setsockopt buffer size 0x%x refused by the host; keeping its default", guestName);
             return 0;
+        }
+        if (ret != 0 && NetTraceEnabled()) {
+            RT_LOGF(RT_TAG_NET, "setsockopt(level 0x%x, opt 0x%x, len %u) failed", guestLevel, guestName, optLen);
         }
         return SocketResult(ret, false);
     }
@@ -539,6 +556,9 @@ int32_t HandleIpTopIoctlv(uint32_t cmd, const std::vector<IoVector>& in, const s
         int32_t result = ret >= 0 ? SocketResult(ret) : SocketErrorResult(hostError);
         if (patchedWrite && ret == static_cast<int>(sendSize)) {
             result = static_cast<int32_t>(in[0].size);
+        }
+        if (!destPtr && ret > 0) {
+            NetTraceData("send", fd, *s, sendData, ret);
         }
         // A blocked send is routine; anything else aborts the connection, and
         // the SDK retries it, so only a change of error is reported.
