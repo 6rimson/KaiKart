@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -19,6 +20,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -298,10 +300,16 @@ inline constexpr const char* Describe(HostReadFailure failure) noexcept {
 // 75-200 ms every half second: all its threads wait on a disc read. So:
 // - the last few game files stay open, with their size;
 // - a file read straight through (a read that starts where the last one ended) gets its next
-//   piece read ahead by a background thread, and the game's next read takes it from memory.
+//   piece read ahead by a background thread, and the game's next read takes it from memory;
+// - recent reads stay in memory (up to kMaxCached), so the next race start, which asks for the same
+//   pieces again (Retro Rewind's sound groups and voices, about 8 MB of scattered reads), doesn't wait
+//   on the card or open a file. Music streams and videos, read straight through and only once,
+//   aren't kept.
 // The disc's files never change while the game runs.
 namespace OpenGameFiles {
-inline constexpr size_t kMaxOpen = 8;
+inline constexpr size_t kMaxOpen = 8;  // card handles are few on purpose: past a limit the console froze (HBLauncher)
+inline constexpr uint64_t kMaxCached = 64ull * 1024 * 1024;
+inline constexpr uint32_t kMaxCachedRead = 4u * 1024 * 1024;
 inline constexpr size_t kBufferBytes = 64 * 1024;
 inline constexpr uint64_t kMinAhead = 256 * 1024;
 inline constexpr uint64_t kMaxAhead = 8 * 1024 * 1024;
@@ -323,10 +331,24 @@ struct Ahead {
     std::vector<uint8_t> data;
 };
 
+// Recent reads, the least recently used first out.
+struct Cached {
+    std::string key;
+    std::vector<uint8_t> data;
+};
+
 struct Shared {
     std::mutex lock;
     std::condition_variable changed;
     std::vector<File> files;
+    std::list<Cached> cached;  // most recently used at the front
+    std::unordered_map<std::string, std::list<Cached>::iterator> cachedByKey;
+    uint64_t cachedBytes = 0;
+    struct {
+        uint64_t hits = 0, hitBytes = 0, misses = 0, dropped = 0, nextStep = 0;
+        std::chrono::steady_clock::time_point lastLog{};
+        uint64_t loggedHits = 0, loggedMisses = 0;
+    } stats;
     Ahead ahead;
     bool workerStarted = false;
     bool workerStop = false;     // StopWorker: the worker ends
@@ -351,6 +373,87 @@ inline std::FILE* OpenBuffered(const std::string& path, uint64_t& size) {
     }
     size = static_cast<uint64_t>(end);
     return handle;
+}
+
+// Under the lock: whether a read is worth keeping, and its key.
+inline bool Cacheable(const std::string& path, uint32_t length) {
+    if (length == 0 || length > kMaxCachedRead) {
+        return false;
+    }
+    const auto endsWith = [&](const char* suffix) {
+        const size_t n = std::char_traits<char>::length(suffix);
+        if (path.size() < n) return false;
+        for (size_t i = 0; i < n; ++i) {
+            if (std::tolower(static_cast<unsigned char>(path[path.size() - n + i])) != suffix[i]) return false;
+        }
+        return true;
+    };
+    return !endsWith(".brstm") && !endsWith(".thp");
+}
+
+inline std::string CacheKey(const std::string& path, uint64_t offset, uint32_t length) {
+    return path + '\n' + std::to_string(offset) + '\n' + std::to_string(length);
+}
+
+// Under the lock: a line about the kept reads, when the cache passes each 8 MB,
+// starts letting reads go, or every 20 seconds while it is used.
+inline void LogCache(bool force) {
+    Shared& shared = State();
+    auto& stats = shared.stats;
+    const auto now = std::chrono::steady_clock::now();
+    const bool changed = stats.hits != stats.loggedHits || stats.misses != stats.loggedMisses;
+    if (!force && !(changed && now - stats.lastLog >= std::chrono::seconds(20))) {
+        return;
+    }
+    stats.lastLog = now;
+    stats.loggedHits = stats.hits;
+    stats.loggedMisses = stats.misses;
+    std::fprintf(stderr,
+                 "[dvd] read cache: %.1f MB in %zu reads; %llu hits (%.1f MB from memory), %llu card reads, "
+                 "%llu let go\n",
+                 shared.cachedBytes / 1048576.0, shared.cached.size(), (unsigned long long)stats.hits,
+                 stats.hitBytes / 1048576.0, (unsigned long long)stats.misses, (unsigned long long)stats.dropped);
+}
+
+// Under the lock: a copy of a read kept earlier, if there is one.
+inline bool TakeCached(const std::string& key, std::vector<uint8_t>& out) {
+    Shared& shared = State();
+    const auto found = shared.cachedByKey.find(key);
+    if (found == shared.cachedByKey.end()) {
+        return false;
+    }
+    shared.cached.splice(shared.cached.begin(), shared.cached, found->second);
+    out = found->second->data;
+    ++shared.stats.hits;
+    shared.stats.hitBytes += out.size();
+    LogCache(false);
+    return true;
+}
+
+// Under the lock: keeps a copy of a read, letting the oldest go past the limit.
+inline void KeepCached(std::string key, const std::vector<uint8_t>& data) {
+    Shared& shared = State();
+    if (shared.cachedByKey.count(key) != 0) {
+        return;
+    }
+    shared.cached.push_front(Cached{std::move(key), data});
+    shared.cachedByKey[shared.cached.front().key] = shared.cached.begin();
+    shared.cachedBytes += data.size();
+    ++shared.stats.misses;
+    bool force = false;
+    if (shared.cachedBytes >= shared.stats.nextStep) {
+        shared.stats.nextStep = (shared.cachedBytes / (8u << 20) + 1) * (8u << 20);
+        force = true;
+    }
+    while (shared.cachedBytes > kMaxCached && !shared.cached.empty()) {
+        Cached& oldest = shared.cached.back();
+        shared.cachedBytes -= oldest.data.size();
+        shared.cachedByKey.erase(oldest.key);
+        shared.cached.pop_back();
+        force = force || shared.stats.dropped == 0;
+        ++shared.stats.dropped;
+    }
+    LogCache(force);
 }
 
 // Under the lock: the open file for a path, opened (and the least recently used one closed) if needed.
@@ -504,6 +607,17 @@ inline bool ReadExact(const std::filesystem::path& hostPath,
     {
         OpenGameFiles::Shared& shared = OpenGameFiles::State();
         std::unique_lock<std::mutex> lock(shared.lock);
+        // A read kept from before: same file, place and length, so already checked against the file.
+        const std::string hostText = hostPath.string();
+        const bool cacheable = OpenGameFiles::Cacheable(hostText, length);
+        const std::string key = cacheable ? OpenGameFiles::CacheKey(hostText, offset, length) : std::string();
+        if (cacheable) {
+            std::vector<uint8_t> kept;
+            if (OpenGameFiles::TakeCached(key, kept)) {
+                destination = std::move(kept);
+                return true;
+            }
+        }
         OpenGameFiles::File* file = OpenGameFiles::Get(hostPath);
         if (!file) {
             failure = HostReadFailure::MissingFile;
@@ -547,6 +661,9 @@ inline bool ReadExact(const std::filesystem::path& hostPath,
         file->lastEnd = offset + length;
         if (straight && length != 0) {
             OpenGameFiles::ReadAhead(*file, length);
+        }
+        if (cacheable) {
+            OpenGameFiles::KeepCached(key, staged);
         }
         destination = std::move(staged);
         return true;
