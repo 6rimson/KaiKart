@@ -312,8 +312,11 @@ inline constexpr const char* Describe(HostReadFailure failure) noexcept {
 // The disc's files never change while the game runs.
 namespace OpenGameFiles {
 inline constexpr size_t kMaxOpen = 8;  // card handles are few on purpose: past a limit the console froze (HBLauncher)
+// A read of up to 8 MB is kept: Retro Rewind reads 7.5 MB of its sound archive in one go at each
+// "Next race". The total stays 64 MB: the free memory can't be read here (malloc is mimalloc, built in
+// without its statistics), so it isn't raised blind.
 inline constexpr uint64_t kMaxCached = 64ull * 1024 * 1024;
-inline constexpr uint32_t kMaxCachedRead = 4u * 1024 * 1024;
+inline constexpr uint32_t kMaxCachedRead = 8u * 1024 * 1024;
 inline constexpr size_t kBufferBytes = 64 * 1024;
 inline constexpr uint64_t kMinAhead = 256 * 1024;
 inline constexpr uint64_t kMaxAhead = 8 * 1024 * 1024;
