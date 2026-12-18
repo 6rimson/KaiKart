@@ -297,7 +297,7 @@ static size_t g_sample_count; /* words */
 enum { PROFILE_FRAMES = 8, PROFILE_WORDS = 3 + PROFILE_FRAMES, PROFILE_SAMPLES = 200000 };
 static Thread g_profiler;
 static volatile int g_profiler_stop;
-static int g_profile_loads; /* KAIHEN_PROFILE=load: only frames that take over 200 ms */
+static long long g_profile_loads; /* KAIHEN_PROFILE=load (or load:<ms>): only frames over 200 ms (or <ms>), in us */
 
 static void profiler(void *arg) {
     (void)arg;
@@ -307,7 +307,7 @@ static void profiler(void *arg) {
         svcSleepThread(1000000ull);
         if (g_sample_count + PROFILE_WORDS > (size_t)PROFILE_SAMPLES * PROFILE_WORDS)
             continue;
-        if (g_profile_loads ? kaihen_frame_age_us() < 200000 : !kaihen_in_race())
+        if (g_profile_loads ? kaihen_frame_age_us() < g_profile_loads : !kaihen_in_race())
             continue;
         if (R_FAILED(svcSetThreadActivity(game, ThreadActivity_Paused)))
             continue;
@@ -341,14 +341,20 @@ static void profiler(void *arg) {
 
 static void profiler_start(int core) {
     const char *on = getenv("KAIHEN_PROFILE");
-    if (!on || (strcmp(on, "1") != 0 && strcmp(on, "load") != 0))
+    if (!on || (strcmp(on, "1") != 0 && strncmp(on, "load", 4) != 0))
         return;
-    g_profile_loads = strcmp(on, "load") == 0;
+    if (strncmp(on, "load", 4) == 0) {
+        const long ms = on[4] == ':' ? strtol(on + 5, NULL, 10) : 200;
+        g_profile_loads = (ms > 0 ? ms : 200) * 1000LL;
+    }
     g_samples = malloc((size_t)PROFILE_SAMPLES * PROFILE_WORDS * sizeof *g_samples);
     if (g_samples && R_SUCCEEDED(threadCreate(&g_profiler, profiler, NULL, NULL, 0x4000, 0x2C, core)))
         threadStart(&g_profiler);
-    fprintf(stderr, "[kaihen] profiling %s on core %d (userAppInit at %p)\n",
-            g_profile_loads ? "frames over 200 ms" : "races", core, (void *)userAppInit);
+    if (g_profile_loads)
+        fprintf(stderr, "[kaihen] profiling frames over %lld ms on core %d (userAppInit at %p)\n",
+                g_profile_loads / 1000, core, (void *)userAppInit);
+    else
+        fprintf(stderr, "[kaihen] profiling races on core %d (userAppInit at %p)\n", core, (void *)userAppInit);
 }
 
 static void profiler_finish(void) {
