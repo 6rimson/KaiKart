@@ -61,8 +61,8 @@ instead:
 - **The game builds:** download `RetroRewind-<version>.nro` and `WiiCompiled-<version>.nro` from
   the release, rename them `RetroRewind.nro` and `WiiCompiled.nro`, and put them in
   `wiicompiled/apps/`.
-- **Retro Rewind:** copy a `RetroRewind6` folder of the version the release notes name (6.14.0
-  for v0.5.3) to `wiicompiled/RetroRewind/RetroRewind6`. Plain Mario Kart Wii doesn't need it.
+- **Retro Rewind:** copy a `RetroRewind6` folder of the version the release notes name (6.14.3
+  for v0.5.4) to `wiicompiled/RetroRewind/RetroRewind6`. Plain Mario Kart Wii doesn't need it.
 
 KaiKart checks both and skips the downloads. "Check for updates" and online races still need
 internet.
