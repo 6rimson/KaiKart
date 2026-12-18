@@ -304,7 +304,11 @@ inline constexpr const char* Describe(HostReadFailure failure) noexcept {
 // - recent reads stay in memory (up to kMaxCached), so the next race start, which asks for the same
 //   pieces again (Retro Rewind's sound groups and voices, about 8 MB of scattered reads), doesn't wait
 //   on the card or open a file. Music streams and videos, read straight through and only once,
-//   aren't kept.
+//   aren't kept;
+// - music that will come next is opened ahead by the background thread (PreOpenNextMusic): a race's
+//   final-lap music when its normal music starts, the finish fanfares, then the results music. Opening
+//   it when the game asks cost a hitch at lap 3 and at the finish. Its first kHeadBytes are read too:
+//   a stream's start is about ten reads in a row, 45 ms on the card. These stay open (pinned) until used.
 // The disc's files never change while the game runs.
 namespace OpenGameFiles {
 inline constexpr size_t kMaxOpen = 8;  // card handles are few on purpose: past a limit the console froze (HBLauncher)
@@ -320,7 +324,11 @@ struct File {
     uint64_t size = 0;
     uint64_t lastUse = 0;
     uint64_t lastEnd = UINT64_MAX;  // where the last read ended
+    bool pinned = false;            // opened ahead and not read yet: closed last
+    std::vector<uint8_t> head;      // the file's start, read ahead with it
 };
+inline constexpr size_t kMaxPinned = 4;
+inline constexpr uint64_t kHeadBytes = 1024 * 1024;
 
 // One piece being read ahead, or read: for the file that is being read straight through.
 struct Ahead {
@@ -341,6 +349,7 @@ struct Shared {
     std::mutex lock;
     std::condition_variable changed;
     std::vector<File> files;
+    std::vector<std::string> preOpen;  // paths for the background thread to open
     std::list<Cached> cached;  // most recently used at the front
     std::unordered_map<std::string, std::list<Cached>::iterator> cachedByKey;
     uint64_t cachedBytes = 0;
@@ -353,6 +362,8 @@ struct Shared {
     bool workerStarted = false;
     bool workerStop = false;     // StopWorker: the worker ends
     bool workerRunning = false;  // until it has
+    bool preOpenStarted = false;   // the thread that opens files ahead (PreOpenWorker)
+    bool preOpenRunning = false;
 };
 
 inline Shared& State() {
@@ -456,6 +467,19 @@ inline void KeepCached(std::string key, const std::vector<uint8_t>& data) {
     LogCache(force);
 }
 
+// Under the lock: closes the least recently used file if kMaxOpen are open, one opened ahead last.
+inline void MakeRoom() {
+    std::vector<File>& files = State().files;
+    if (files.size() < kMaxOpen) {
+        return;
+    }
+    auto oldest = std::min_element(files.begin(), files.end(), [](const File& a, const File& b) {
+        return a.pinned != b.pinned ? !a.pinned : a.lastUse < b.lastUse;
+    });
+    std::fclose(oldest->file);
+    files.erase(oldest);
+}
+
 // Under the lock: the open file for a path, opened (and the least recently used one closed) if needed.
 inline File* Get(const std::filesystem::path& hostPath) {
     static uint64_t uses = 0;
@@ -464,6 +488,7 @@ inline File* Get(const std::filesystem::path& hostPath) {
     for (File& file : files) {
         if (file.path == path) {
             file.lastUse = ++uses;
+            file.pinned = false;
             return &file;
         }
     }
@@ -472,12 +497,7 @@ inline File* Get(const std::filesystem::path& hostPath) {
     if (!handle) {
         return nullptr;
     }
-    if (files.size() >= kMaxOpen) {
-        auto oldest = std::min_element(files.begin(), files.end(),
-                                       [](const File& a, const File& b) { return a.lastUse < b.lastUse; });
-        std::fclose(oldest->file);
-        files.erase(oldest);
-    }
+    MakeRoom();
     files.push_back(File{path, handle, size, ++uses});
     return &files.back();
 }
@@ -533,6 +553,125 @@ inline void Worker() {
     }
 }
 
+// The thread that opens files ahead (and reads their start), apart from the read-ahead thread: a
+// stream waiting for its next piece never waits behind it.
+inline void PreOpenWorker() {
+    Shared& shared = State();
+    std::unique_lock<std::mutex> lock(shared.lock);
+    for (;;) {
+        shared.changed.wait(lock, [&] { return shared.workerStop || !shared.preOpen.empty(); });
+        if (shared.workerStop) {
+            shared.preOpenRunning = false;
+            shared.changed.notify_all();
+            return;
+        }
+            const std::string path = shared.preOpen.front();
+            shared.preOpen.erase(shared.preOpen.begin());
+            const auto isOpen = [&] {
+                return std::any_of(shared.files.begin(), shared.files.end(),
+                                   [&](const File& file) { return file.path == path; });
+            };
+            if (isOpen()) {
+                continue;
+            }
+            lock.unlock();
+            uint64_t size = 0;
+            std::FILE* opened = OpenBuffered(path, size);  // a name that isn't there just fails
+            std::vector<uint8_t> head;
+            if (opened != nullptr) {
+                head.resize(std::min(size, kHeadBytes));
+                if (fseeko(opened, 0, SEEK_SET) != 0 || std::fread(head.data(), 1, head.size(), opened) != head.size()) {
+                    std::clearerr(opened);
+                    head.clear();
+                }
+            }
+            lock.lock();
+            if (opened == nullptr) {
+                continue;
+            }
+            if (isOpen()) {
+                std::fclose(opened);
+                continue;
+            }
+            // At most kMaxPinned wait for their turn: the oldest of them goes back to normal.
+            std::vector<File>& files = shared.files;
+            if (std::count_if(files.begin(), files.end(), [](const File& f) { return f.pinned; }) >=
+                static_cast<std::ptrdiff_t>(kMaxPinned)) {
+                auto oldest = files.end();
+                for (auto it = files.begin(); it != files.end(); ++it) {
+                    if (it->pinned && (oldest == files.end() || it->lastUse < oldest->lastUse)) oldest = it;
+                }
+                oldest->pinned = false;
+            }
+            MakeRoom();
+            files.push_back(File{path, opened, size, 0});
+            files.back().pinned = true;
+            files.back().head = std::move(head);
+            continue;
+    }
+}
+
+inline void StartWorker() {
+    Shared& shared = State();
+    if (!shared.workerStarted) {
+        shared.workerStarted = true;
+        shared.workerRunning = true;
+        std::thread(Worker).detach();
+    }
+}
+
+// Under the lock: asks the background thread to open a file before the game asks for it.
+inline void PreOpen(const std::string& path) {
+    Shared& shared = State();
+    for (const File& file : shared.files) {
+        if (file.path == path) return;
+    }
+    if (std::find(shared.preOpen.begin(), shared.preOpen.end(), path) != shared.preOpen.end()) return;
+    shared.preOpen.push_back(path);
+    if (!shared.preOpenStarted) {
+        shared.preOpenStarted = true;
+        shared.preOpenRunning = true;
+        std::thread(PreOpenWorker).detach();
+    }
+    shared.changed.notify_all();
+}
+
+// Under the lock, at the start of a music stream: opens the music likely to come next. A race's
+// "X_n" music is followed by its final-lap "X_f" (or "X_F"), then a finish fanfare; a fanfare by the
+// results music. Those are looked for next to the race's start jingle (o_Start32_fan), which is in the
+// game's own music folder; names that aren't there are skipped.
+inline void PreOpenNextMusic(const std::string& path) {
+    static std::string s_musicFolder;
+    const size_t slash = path.find_last_of('/');
+    if (slash == std::string::npos) return;
+    const std::string folder = path.substr(0, slash + 1);
+    const std::string name = path.substr(slash + 1);
+    const auto lower = [](std::string text) {
+        for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return text;
+    };
+    const std::string low = lower(name);
+    if (low == "o_start32_fan.brstm" || low == "o_start2_32_fan.brstm") {
+        s_musicFolder = folder;
+        return;
+    }
+    if (low.size() > 8 && low.compare(low.size() - 8, 8, "_n.brstm") == 0) {
+        const std::string stem = name.substr(0, name.size() - 8);
+        PreOpen(folder + stem + "_f.brstm");
+        PreOpen(folder + stem + "_F.brstm");
+        if (!s_musicFolder.empty()) {
+            PreOpen(s_musicFolder + "o_FanfareGP1_32.brstm");
+            PreOpen(s_musicFolder + "o_FanfareGP2_32.brstm");
+            PreOpen(s_musicFolder + "o_FanfareGPdame_32.brstm");
+        }
+        return;
+    }
+    if (low.rfind("o_fanfare", 0) == 0 && !s_musicFolder.empty()) {
+        PreOpen(s_musicFolder + "o_hyousyou_normal.brstm");
+        PreOpen(s_musicFolder + "o_hyousyou_lose.brstm");
+    }
+}
+
 // Under the lock: asks for the piece after a read of a file being read straight through.
 inline void ReadAhead(const File& file, uint64_t length) {
     Shared& shared = State();
@@ -549,11 +688,7 @@ inline void ReadAhead(const File& file, uint64_t length) {
     ahead.offset = file.lastEnd;
     ahead.length = std::min(want, file.size - file.lastEnd);
     ahead.data.clear();
-    if (!shared.workerStarted) {
-        shared.workerStarted = true;
-        shared.workerRunning = true;
-        std::thread(Worker).detach();
-    }
+    StartWorker();
     shared.changed.notify_all();
 }
 
@@ -586,12 +721,13 @@ inline bool TakeAhead(std::unique_lock<std::mutex>& lock, const std::string& pat
 inline void StopWorker() {
     Shared& shared = State();
     std::unique_lock<std::mutex> lock(shared.lock);
-    if (!shared.workerRunning) {
+    if (!shared.workerRunning && !shared.preOpenRunning) {
         return;
     }
     shared.workerStop = true;
     shared.changed.notify_all();
-    shared.changed.wait_for(lock, std::chrono::seconds(1), [&] { return !shared.workerRunning; });
+    shared.changed.wait_for(lock, std::chrono::seconds(1),
+                            [&] { return !shared.workerRunning && !shared.preOpenRunning; });
 }
 
 } // namespace OpenGameFiles
@@ -623,6 +759,9 @@ inline bool ReadExact(const std::filesystem::path& hostPath,
             failure = HostReadFailure::MissingFile;
             return false;
         }
+        if (offset == 0 && hostText.size() > 6 && hostText.compare(hostText.size() - 6, 6, ".brstm") == 0) {
+            OpenGameFiles::PreOpenNextMusic(hostText);  // only queues: `file` stays valid
+        }
         if (offset >= file->size) {
             failure = HostReadFailure::BadOffset;
             return false;
@@ -634,7 +773,30 @@ inline bool ReadExact(const std::filesystem::path& hostPath,
         const std::string path = file->path;
         const bool straight = offset == file->lastEnd;
         std::vector<uint8_t> staged;
-        if (!OpenGameFiles::TakeAhead(lock, path, offset, length, staged)) {
+        if (!file->head.empty()) {
+            if (offset + length <= file->head.size()) {
+                // From the start read ahead with the file; the read-ahead takes over before its end.
+                const auto begin = file->head.begin() + static_cast<std::ptrdiff_t>(offset);
+                staged.assign(begin, begin + length);
+                file->lastEnd = offset + length;
+                if (straight && length != 0 && file->lastEnd + OpenGameFiles::kMinAhead > file->head.size()) {
+                    OpenGameFiles::ReadAhead(*file, length);
+                }
+                destination = std::move(staged);
+                return true;
+            }
+            if (offset >= file->head.size()) {
+                std::vector<uint8_t>().swap(file->head);  // past it: let it go
+            }
+        }
+        const auto waitStart = std::chrono::steady_clock::now();
+        const bool fromAhead = OpenGameFiles::TakeAhead(lock, path, offset, length, staged);
+        if (const auto waited = std::chrono::steady_clock::now() - waitStart; waited > std::chrono::milliseconds(50)) {
+            std::fprintf(stderr, "[dvd] waited %lld ms for the read-ahead of %s\n",
+                         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(waited).count()),
+                         path.c_str());
+        }
+        if (!fromAhead) {
             // The lock was let go while waiting: the open file may have been closed meanwhile.
             file = OpenGameFiles::Get(hostPath);
             if (!file) {

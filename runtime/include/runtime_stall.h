@@ -60,8 +60,9 @@ public:
             totals.bytes[index].fetch_add(m_bytes, std::memory_order_relaxed);
         }
         if (elapsedUs >= ThresholdUs()) {
-            std::fprintf(stderr, "[stall] t=%lld %s took %lld ms%s%s\n", m_startUs / 1000, m_what,
-                         elapsedUs / 1000, m_detail.empty() ? "" : " ", m_detail.c_str());
+            std::fprintf(stderr, "[stall] t=%lld %s took %lld.%01lld ms (%lld KiB)%s%s\n", m_startUs / 1000, m_what,
+                         elapsedUs / 1000, (elapsedUs / 100) % 10, m_bytes / 1024, m_detail.empty() ? "" : " ",
+                         m_detail.c_str());
         }
     }
     Timer(const Timer&) = delete;
