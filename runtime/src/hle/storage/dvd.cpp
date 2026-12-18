@@ -29,6 +29,8 @@ extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
 #include <filesystem>
 #include <iostream>
 #include <iterator>
+#include <atomic>
+#include <cctype>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -98,6 +100,9 @@ static bool g_dvdInitialized = false;
 static std::vector<FstFileEntry> g_fstFiles;
 static bool g_fstLoaded = false;
 static std::unordered_set<std::string> g_loggedReadErrors;
+// Set when this launch's disc index came from the saved file (see DvdIndexCache).
+static std::atomic<bool> g_indexFromCache{false};
+static void ForgetSavedIndexAfterReadError();
 static constexpr int32_t kDvdFatalError = -3;
 
 extern "C" void DVDInit_8015EA1C();
@@ -879,10 +884,16 @@ static void CompleteDvdCancelState()
 // normal update changes: the extracted disc, the overlay roots and their version.txt, every
 // Riivolution mapping, and the modification time and size of each mapped host path. Deleting
 // Cache/dvd_index_*.bin forces a rescan.
+//
+// On an SD card the game files report no dates, so the stats above miss files added, removed or
+// replaced inside a mapped folder. Players do that in My Stuff, and a stale index then points at
+// files that are gone, which crashes the game. So the key also lists every file in a "My Stuff"
+// folder with its size (a few dozen stats), and a failed read from a saved index deletes it, so
+// the next launch scans again whatever folder changed.
 namespace DvdIndexCache {
 
 constexpr uint32_t kMagic = 0x58444944;  // "DIDX"
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;
 
 static void AppendStat(std::string& key, const fs::path& path) {
     std::error_code ec;
@@ -909,12 +920,43 @@ static void AppendText(std::string& key, const fs::path& path) {
     key += "|text=" + std::string(text, static_cast<size_t>(in ? sizeof(text) : in.gcount()));
 }
 
+// Retro Rewind's "MyStuff" and CTGP-style "My Stuff": the folders players edit by hand.
+static bool IsMyStuffFolder(const fs::path& path) {
+    std::string name;
+    for (const char c : RuntimeConfigFile::PathToUtf8(path.filename().empty() ? path.parent_path().filename()
+                                                                              : path.filename())) {
+        if (c != ' ' && c != '_' && c != '-') {
+            name += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+    }
+    return name == "mystuff";
+}
+
+static void AppendListing(std::string& key, const fs::path& folder, bool recursive) {
+    std::vector<std::string> files;
+    WalkDirectory(folder, recursive, /*announceErrors=*/false, [&](const fs::directory_entry& entry) {
+        std::error_code ec;
+        if (!entry.is_regular_file(ec) || ec) {
+            return;
+        }
+        const auto size = entry.file_size(ec);
+        files.push_back(RuntimeConfigFile::PathToUtf8(entry.path().lexically_relative(folder)) + ":" +
+                        std::to_string(ec ? 0ull : static_cast<unsigned long long>(size)));
+    });
+    std::sort(files.begin(), files.end());  // directory order is not guaranteed
+    key += "|ls" + std::to_string(files.size());
+    for (const auto& file : files) {
+        key += "|" + file;
+    }
+}
+
 static std::string BuildKey(const fs::path& rootPath, const std::vector<RuntimeRiivolution::Overlay>& overlays) {
     std::string key = "v" + std::to_string(kVersion) + (RuntimeProduct::IsRetroRewind() ? "|rr" : "|base");
     key += "|game=" + std::to_string(CurrentDiscGameCode());
     key += "|" + RuntimeConfigFile::PathToUtf8(rootPath);
     AppendStat(key, rootPath / "files");
     AppendStat(key, rootPath / "sys");
+    std::vector<fs::path> listedFolders;  // Retro Rewind maps its MyStuff twice
     for (auto overlay = overlays.rbegin(); overlay != overlays.rend(); ++overlay) {
         key += "|root=" + RuntimeConfigFile::PathToUtf8(overlay->root);
         AppendStat(key, overlay->root);
@@ -929,6 +971,11 @@ static std::string BuildKey(const fs::path& rootPath, const std::vector<RuntimeR
                    (mapping.create ? "c" : "-") + mapping.discPath + ">" +
                    RuntimeConfigFile::PathToUtf8(mapping.hostPath);
             AppendStat(key, mapping.hostPath);
+            if (mapping.kind != RuntimeRiivolution::Mapping::Kind::File && IsMyStuffFolder(mapping.hostPath) &&
+                std::find(listedFolders.begin(), listedFolders.end(), mapping.hostPath) == listedFolders.end()) {
+                listedFolders.push_back(mapping.hostPath);
+                AppendListing(key, mapping.hostPath, /*recursive=*/true);
+            }
         }
     }
     return key;
@@ -1034,6 +1081,16 @@ static void Save(const std::string& key, size_t vanillaEntryCount, const std::ve
 
 }  // namespace DvdIndexCache
 
+static void ForgetSavedIndexAfterReadError() {
+    if (!g_indexFromCache.exchange(false)) {  // reads can fail on more than one thread
+        return;
+    }
+    std::error_code ec;
+    fs::remove(DvdIndexCache::CachePath(), ec);
+    RT_LOG(RT_TAG_DVD) << "disc index: a file it lists could not be read, so the saved index is "
+                 "deleted and the next launch scans every file again" << std::endl;
+}
+
 // 0x8015EA1C -> DVDInit
 extern "C" void DVDInit_8015EA1C()
 {
@@ -1076,6 +1133,7 @@ extern "C" void DVDInit_8015EA1C()
     const std::string indexKey = DvdIndexCache::BuildKey(rootPath, overlays);
     size_t cachedVanillaEntryCount = 0;
     const bool indexFromCache = DvdIndexCache::Load(indexKey, cachedVanillaEntryCount);
+    g_indexFromCache = indexFromCache;
     std::vector<RecordedRegistration> recorded;
     if (!indexFromCache) {
         RT_LOG(RT_TAG_DVD) << "disc index: no saved index matches, scanning every file (slow the "
@@ -1188,6 +1246,7 @@ extern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr
     std::vector<uint8_t> tempBuf;
     DvdReadContract::HostReadFailure failure;
     if (!DvdReadContract::ReadExact(entry.hostPath, uOffset, uLength, tempBuf, failure)) {
+        ForgetSavedIndexAfterReadError();  // the file may be gone or changed since the index was saved
         return DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,
                             DvdReadContract::Describe(failure));
     }
@@ -1262,6 +1321,7 @@ extern "C" int32_t DVD__ReadAbsAsyncPrio_HLE_801628cc(uint32_t cmdBlockPtr,
                                             readInfo.readLength,
                                             tempBuf,
                                             failure)) {
+                ForgetSavedIndexAfterReadError();
                 bytesRead = DvdReadFatal(cmdBlockPtr, HostPathText(readInfo.entry->hostPath),
                                          readInfo.fileOffset, readInfo.readLength,
                                          DvdReadContract::Describe(failure));
@@ -1396,6 +1456,7 @@ extern "C" int32_t DVDLowRead_80166330(uint32_t buffer, uint32_t length, uint32_
                                     readInfo.readLength,
                                     tempBuf,
                                     failure)) {
+        ForgetSavedIndexAfterReadError();
         ReportDvdReadError(HostPathText(readInfo.entry->hostPath), readInfo.fileOffset,
                            readInfo.readLength, DvdReadContract::Describe(failure));
         return finish(false);
